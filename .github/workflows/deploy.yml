@@ -1,0 +1,27 @@
+name: deploy-shared-environment
+
+# Deploys the whole system to the shared environment with the image tags in deploy/.env.
+# Triggered manually or by another repo (repository_dispatch) after it pushes an image.
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [deploy]
+
+concurrency:
+  group: shared-environment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: shared
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}       # org secret
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          echo "TODO (DevOps lead): copy deploy/ to the server, then"
+          echo "docker compose -f docker-compose.yml --env-file .env pull && docker compose up -d"

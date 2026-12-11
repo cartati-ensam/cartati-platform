@@ -1,0 +1,5 @@
+extends: ["spectral:oas"]
+rules:
+  operation-tags: off
+  info-contact: off
+  oas3-unused-component: off   # common.yaml is a library of shared schemas

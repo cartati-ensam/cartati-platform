@@ -1,0 +1,249 @@
+# Whole system for the shared environment.
+# Uses IMAGES published by each repo's CI (never build: across repos).
+# Run: docker compose --env-file .env up -d   (from deploy/)
+name: cartati
+
+include:
+  - docker-compose.infra.yml
+
+services:
+  discovery-service:
+    image: ghcr.io/${GHCR_OWNER}/discovery-service:${TAG_DISCOVERY:-latest}
+    ports: ["8761:8761"]
+    environment:
+      SPRING_PROFILES_ACTIVE: default
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  gateway-service:
+    image: ghcr.io/${GHCR_OWNER}/gateway-service:${TAG_GATEWAY:-latest}
+    ports: ["8080:8080"]
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  user-service:
+    image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: users
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      ADMIN_PHONE: ${ADMIN_PHONE}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  acquirer-service:
+    image: ghcr.io/${GHCR_OWNER}/acquirer-service:${TAG_ACQUIRER:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: acquirer
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  merchant-service:
+    image: ghcr.io/${GHCR_OWNER}/merchant-service:${TAG_MERCHANT:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: merchant
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  switch-service:
+    image: ghcr.io/${GHCR_OWNER}/switch-service:${TAG_SWITCH:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: switch
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  clearing-service:
+    image: ghcr.io/${GHCR_OWNER}/clearing-service:${TAG_CLEARING:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: clearing
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  token-service:
+    image: ghcr.io/${GHCR_OWNER}/token-service:${TAG_TOKEN:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: token
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  fraud-service:
+    image: ghcr.io/${GHCR_OWNER}/fraud-service:${TAG_FRAUD:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: fraud
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8089/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  issuer-auth-service:
+    image: ghcr.io/${GHCR_OWNER}/issuer-auth-service:${TAG_ISSUER_AUTH:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: issuer
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  card-service:
+    image: ghcr.io/${GHCR_OWNER}/card-service:${TAG_CARD:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: card
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped
+
+  reconciliation-service:
+    image: ghcr.io/${GHCR_OWNER}/reconciliation-service:${TAG_RECONCILIATION:-latest}
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka
+      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      DB_HOST: postgres
+      DB_USERNAME: recon
+      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    depends_on:
+      discovery-service: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health/liveness || exit 1"]
+      interval: 15s
+      timeout: 3s
+      start_period: 60s
+      retries: 5
+    restart: unless-stopped

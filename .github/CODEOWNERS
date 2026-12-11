@@ -1,0 +1,15 @@
+# Default: the project manager, who leads DevOps for the whole project
+*                     @SoufianeBenseddiq
+
+# Contracts: every team is a code owner.
+# NOTE: CODEOWNERS needs approval from ANY ONE listed owner, not each of them.
+# To require all three teams, set "required approvals = 3" in the ruleset for main,
+# or use the ruleset "required reviewers" rule on contracts/** (see docs/github-setup.md).
+/contracts/           @cartati-ensam/team-a @cartati-ensam/team-b @cartati-ensam/team-c
+
+# Shared infrastructure: reviewed by the project manager (DevOps lead)
+/services/            @SoufianeBenseddiq
+/deploy/              @SoufianeBenseddiq
+/observability/       @SoufianeBenseddiq
+/.github/             @SoufianeBenseddiq
+/docs/                @SoufianeBenseddiq @cartati-ensam/team-a @cartati-ensam/team-b @cartati-ensam/team-c

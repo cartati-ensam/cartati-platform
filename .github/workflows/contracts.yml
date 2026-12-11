@@ -1,0 +1,25 @@
+name: contracts
+
+on:
+  pull_request:
+    paths: ["contracts/**", ".spectral.yaml", ".github/workflows/contracts.yml"]
+  push:
+    branches: [main]
+    paths: ["contracts/**"]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Lint OpenAPI contracts
+        run: npx --yes @stoplight/spectral-cli@6 lint "contracts/*.yaml" contracts/common/*.yaml --fail-severity=error
+      - name: Validate JSON schemas
+        run: |
+          for f in contracts/*.schema.json contracts/events/*.schema.json; do
+            [ -e "$f" ] || continue
+            npx --yes -p ajv-cli@5 -p ajv-formats@3 ajv compile --spec=draft2020 -c ajv-formats -s "$f"
+          done

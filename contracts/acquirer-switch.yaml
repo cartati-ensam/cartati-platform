@@ -1,0 +1,183 @@
+# =============================================================================
+#  CONTRACT: Team A (acquirer-service) ──calls──▶ Team B (switch-service)
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    An OpenAPI contract: the exact description of the API that the switch
+#    offers to the acquirer. Team B must implement it exactly, and Team A
+#    must call it exactly. Both generate their Java code from this file
+#    (openapi-generator), so nobody types the DTOs by hand.
+#
+#  WHEN IS IT USED IN THE PAYMENT?
+#    1. A customer pays in the shop / on the terminal (Team A).
+#    2. acquirer-service creates a transactionId (UUID) and calls
+#       POST /authorizations on the switch  ◀── this file
+#    3. The switch routes by BIN to the right issuer (switch-issuer.yaml),
+#       then returns the decision to the acquirer.
+#
+#  TIMEOUTS (ADR-0002, nested: each level waits longer than the one below)
+#    issuer < 2 s   →   switch gives up at 3 s   →   acquirer gives up at 5 s
+#    If the acquirer gets no answer within 5 s: the payment stays EN_ATTENTE
+#    (NEVER accepted by default), then the acquirer polls
+#    GET /authorizations/{transactionId} until it gets the final status.
+#
+#  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
+#  Changing it after the tag = a "contract change" PR approved by A and B.
+#
+#  TODO (contracts workshop), not done yet:
+#    - Paths: the work-split PDF uses /api/switch/authorizations,
+#      /api/switch/reversals, /api/switch/refunds. Pick one style for all.
+#    - OTP two-step flow: the switch may answer status OTP_REQUIRED, then the
+#      acquirer resubmits the SAME transactionId with the otp field.
+#    - Add POST refunds (called by merchant-service, carries refundId).
+#    - BANQUE_INDISPONIBLE should be a 200 with status REFUSEE, not a 503.
+#    - Same transactionId sent again with DIFFERENT data → 409 Conflict.
+# =============================================================================
+
+openapi: 3.0.3              # version of the OpenAPI format (not of our API)
+
+info:
+  title: CARTATI — Acquirer → Switch
+  version: 0.1.0            # version of THIS contract. Bumped at each approved change.
+  description: |
+    Provider: switch-service (Team B). Consumer: acquirer-service (Team A).
+    DRAFT — to be completed and approved by the three teams in Sprint 0.
+    Timeout budget: acquirer waits 5s, then marks EN_ATTENTE and polls GET status.
+
+servers:
+  - url: http://localhost:8084   # switch-service port when run locally (see conventions.md)
+
+# -----------------------------------------------------------------------------
+#  PATHS = the endpoints (URL + HTTP method) that the switch exposes
+# -----------------------------------------------------------------------------
+paths:
+
+  # ── 1. Ask for an authorization ────────────────────────────────────────────
+  #  The main call of the whole project: "can this card pay this amount?"
+  #  IDEMPOTENT: if the acquirer sends the same transactionId twice (network
+  #  retry, double click), the switch must NOT route it twice. It returns the
+  #  response it already stored (UNIQUE transaction_id in switch_db).
+  /api/v1/authorizations:
+    post:
+      operationId: authorize          # becomes the Java method name: authorize(...)
+      summary: Request an authorization. Idempotent on transactionId.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthorizationRequest' }   # defined at the bottom
+      responses:
+        '200':                        # a DECISION was made (it can be AUTORISEE or REFUSEE)
+          description: Decision (approved or refused). Same response for a duplicate request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+        '400':                        # the request itself is wrong (missing field, bad format)
+          description: Invalid request
+          content:
+            application/problem+json: # standard error format (RFC 7807), see common.yaml → Problem
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '503':                        # TODO (workshop): replace by 200 + REFUSEE / BANQUE_INDISPONIBLE
+          description: Downstream bank unavailable (refusal code BANQUE_INDISPONIBLE)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 2. Cancel (reverse) an authorization ───────────────────────────────────
+  #  Used when the merchant cancels before capture, or when the acquirer gave
+  #  up after its 5 s timeout. The switch forwards it to the issuer, which
+  #  releases the held money. IDEMPOTENT: reversing twice = same result, and
+  #  reversing something unknown is not an error ("nothing to reverse").
+  #  Note: on a SWITCH timeout (3 s), the switch sends the reversal itself;
+  #  the acquirer does not have to.
+  /api/v1/authorizations/{transactionId}/reversal:
+    post:
+      operationId: reverse
+      summary: Cancel an authorization (timeout or merchant cancel). Idempotent.
+      parameters:
+        - name: transactionId          # the {transactionId} part of the URL
+          in: path
+          required: true
+          schema: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+      responses:
+        '200':
+          description: Reversed (or already reversed, or nothing to reverse)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+
+  # ── 3. Read the final status of a transaction ──────────────────────────────
+  #  Used by the acquirer AFTER its 5 s timeout: the payment is EN_ATTENTE in
+  #  the shop, and the acquirer polls this endpoint until the status is final.
+  #  Read-only: never changes anything.
+  /api/v1/authorizations/{transactionId}:
+    get:
+      operationId: getAuthorization
+      summary: Final status of a transaction (used after a timeout).
+      parameters:
+        - name: transactionId
+          in: path
+          required: true
+          schema: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+      responses:
+        '200':
+          description: Current status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+        '404':                         # the switch never received this transactionId
+          description: Unknown transaction
+
+# -----------------------------------------------------------------------------
+#  COMPONENTS = the data structures (become Java DTO classes)
+#  './common/common.yaml#/...' means "defined once in common.yaml, shared by
+#  all contracts" (TransactionId, AmountMinor, statuses, refusal codes ...).
+# -----------------------------------------------------------------------------
+components:
+  schemas:
+
+    # What the acquirer SENDS to the switch
+    AuthorizationRequest:
+      type: object
+      required: [transactionId, amountMinor, currency, pan, expiry, merchantId, requestedAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }   # UUID made by Team A, never changes
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }       # CENTS: 12.50 MAD = 1250
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }             # 'MAD'
+        pan:                               # PAN = the full card number (13 to 19 digits)
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          description: Full PAN — transported only, never logged, masked before storage outside the issuer.
+          writeOnly: true                  # writeOnly = only in requests, NEVER sent back in a response
+          # SECURITY: never in the logs. Outside the issuer, store only
+          # card_bin (first 6 digits), pan_masked or pan_hash (HMAC).
+        expiry:                            # card expiry date, format MM/YY (e.g. 09/28)
+          type: string
+          pattern: '^(0[1-9]|1[0-2])/[0-9]{2}$'
+        cvv:                               # 3 digits on the back. Never logged, never stored by A or B.
+          type: string
+          pattern: '^[0-9]{3}$'
+          writeOnly: true
+        otp:                               # 6-digit one-time code (simplified 3-D Secure). Never logged.
+          type: string
+          pattern: '^[0-9]{6}$'
+          writeOnly: true
+          description: Online payments only (simplified 3-D Secure).
+          # TODO (workshop): sent in the SECOND call, after an OTP_REQUIRED answer.
+        channel:                           # where the payment comes from
+          type: string
+          enum: [ECOMMERCE, TERMINAL, WALLET_QR]   # online shop | physical terminal | mobile wallet QR code
+        merchantId: { type: string }               # which merchant is paid (id from merchant_db)
+        merchantCountry: { type: string, pattern: '^[A-Z]{2}$' }   # ISO country, e.g. 'MA'. Used by the fraud rules.
+        requestedAt: { type: string, format: date-time }           # ISO 8601 UTC, e.g. 2027-01-15T10:00:00Z
+
+    # What the switch ANSWERS (also returned by reversal and GET status)
+    AuthorizationResponse:
+      type: object
+      required: [transactionId, status, respondedAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }   # same id as the request
+        status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }      # AUTORISEE, REFUSEE, ...
+        refusalCode: { $ref: './common/common.yaml#/components/schemas/RefusalCode' }       # only when REFUSEE: why
+        authorizationCode: { type: string }        # code given by the issuer when AUTORISEE (proof of the approval)
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }           # safe to display: 497010******1234
+        respondedAt: { type: string, format: date-time }

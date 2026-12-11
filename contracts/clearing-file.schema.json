@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartati/contracts/clearing-file.schema.json",
+  "title": "CARTATI end-of-day clearing file (DRAFT)",
+  "$comment": "WHAT: the file clearing-service (Team B, P4) produces every evening, listing the day's money movements between banks. WHO READS IT: reconciliation-service (Team C / P7), which compares it line by line with the issuer's own ledger and reports differences. HOW IT TRAVELS: clearing-service publishes the event clearing.file.ready on RabbitMQ, reconciliation then downloads the file with GET /api/clearing/files/{date}. JSON cannot contain comments, so explanations are in $comment and description fields (both are ignored by validators). TODO (workshop): add refundId/operationId per line (several partial refunds per payment), and item type CAPTURE or REFUND instead of a status.",
+  "description": "One file per business day. Contains only movements that really move money: captured payments and refunds. Authorized-but-not-captured, refused and cancelled payments are NOT in it.",
+  "type": "object",
+  "required": [
+    "fileId",
+    "businessDate",
+    "generatedAt",
+    "currency",
+    "transactions",
+    "totals"
+  ],
+  "properties": {
+    "fileId": {
+      "type": "string",
+      "description": "Unique id of this file. Regenerating the same date must give the same file (clearing_batches.clearing_date is UNIQUE), so reconciliation never processes a day twice."
+    },
+    "businessDate": {
+      "type": "string",
+      "format": "date",
+      "description": "The day covered, e.g. 2027-01-15 (UTC)."
+    },
+    "generatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the file was built, ISO 8601 UTC, e.g. 2027-01-15T23:00:00Z."
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "description": "ISO 4217 code, e.g. MAD. All amounts of the file are in this currency."
+    },
+    "transactions": {
+      "type": "array",
+      "description": "One line per money movement of the day.",
+      "items": {
+        "type": "object",
+        "required": [
+          "transactionId",
+          "maskedPan",
+          "amountMinor",
+          "status",
+          "acquirerId",
+          "issuerId"
+        ],
+        "properties": {
+          "transactionId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment id created by Team A, unchanged end to end. Reconciliation matches on it."
+          },
+          "maskedPan": {
+            "type": "string",
+            "description": "Masked card number only (497010******1234). NEVER the full PAN in this file."
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Amount in cents (12.50 MAD = 1250). Always positive; the direction comes from status."
+          },
+          "status": {
+            "enum": [
+              "CAPTUREE",
+              "REMBOURSEE"
+            ],
+            "description": "CAPTUREE = money goes from the cardholder's bank to the merchant's bank. REMBOURSEE = money goes back to the cardholder."
+          },
+          "authorizationCode": {
+            "type": "string",
+            "description": "Code given by the issuer when it approved the payment. Optional, helps investigate a discrepancy."
+          },
+          "acquirerId": {
+            "type": "string",
+            "description": "The merchant's bank (who receives the money)."
+          },
+          "issuerId": {
+            "type": "string",
+            "description": "The cardholder's bank (who pays). Matches switch_db.issuers.id."
+          }
+        }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "description": "Control totals: reconciliation first checks they match the lines, to detect a truncated or corrupted file.",
+      "required": [
+        "count",
+        "amountMinor"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "description": "Number of lines in transactions."
+        },
+        "amountMinor": {
+          "type": "integer",
+          "description": "Sum of the lines, in cents. TODO (workshop): decide if refunds are subtracted (net) or listed separately."
+        }
+      }
+    }
+  }
+}
