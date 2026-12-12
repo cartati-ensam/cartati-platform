@@ -2,6 +2,7 @@ package com.bankati.user.web;
 
 import java.util.UUID;
 
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,6 +34,9 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "Vérifier ses identifiants (numéro de téléphone et mot de passe)")
+    @ApiResponse(responseCode = "200", description = "Identifiants corrects")
+    @ApiResponse(responseCode = "401", description = "INVALID_CREDENTIALS : numéro inconnu ou mauvais mot de passe")
+    @ApiResponse(responseCode = "403", description = "ACCOUNT_BLOCKED : compte bloqué (5e échec ou blocage par un administrateur)")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
     }

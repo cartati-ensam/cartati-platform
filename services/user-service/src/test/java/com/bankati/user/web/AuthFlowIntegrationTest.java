@@ -14,7 +14,12 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.bankati.user.domain.Role;
+import com.bankati.user.domain.User;
+import com.bankati.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -37,6 +42,18 @@ class AuthFlowIntegrationTest {
     private MockMvc mvc;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    private ResultActions attemptLogin(String phone, String password) throws Exception {
+        return mvc.perform(post("/api/auth/login")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                        {"phoneNumber": "%s", "password": "%s"}
+                        """.formatted(phone, password)));
+    }
 
     @Test
     void full_onboarding_flow() throws Exception {
@@ -46,8 +63,8 @@ class AuthFlowIntegrationTest {
         String adminId = firstLogin.get("userId").asText();
 
         mvc.perform(get("/api/users/me").header(USER_ID, adminId))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
 
         // 2. Changement de mot de passe
         changePassword(adminId, ADMIN_INITIAL_PASSWORD, ADMIN_NEW_PASSWORD);
@@ -55,8 +72,8 @@ class AuthFlowIntegrationTest {
         // 3. L'administrateur a maintenant accès à son profil
         assertThat(login(ADMIN_PHONE, ADMIN_NEW_PASSWORD).get("passwordChangeRequired").asBoolean()).isFalse();
         mvc.perform(get("/api/users/me").header(USER_ID, adminId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("ADMIN"));
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.role").value("ADMIN"));
 
         // 4. L'administrateur crée un agent
         JsonNode agent = createUser(adminId, "0612345678", "AGENT", "AA111111");
@@ -71,59 +88,88 @@ class AuthFlowIntegrationTest {
 
         // 6. Un agent ne peut pas lister tous les utilisateurs
         mvc.perform(get("/api/users").header(USER_ID, agentId))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN_OPERATION"));
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN_OPERATION"));
     }
 
     @Test
     void wrong_password_is_rejected_with_a_stable_error_code() throws Exception {
         mvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
                                 {"phoneNumber": "0600000000", "password": "mauvais"}
                                 """))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+    }
+
+    /**
+     * Vérifie avec une vraie transaction que le compteur et le blocage sont bien enregistrés
+     * (ils ne doivent pas être annulés par l'exception de connexion refusée).
+     */
+    @Test
+    void account_is_blocked_after_five_failed_logins() throws Exception {
+        User user = userRepository.save(User.create("0677777777", "Test", "Blocage", null,
+            "CC333333", Role.CLIENT, passwordEncoder.encode("Bon-Mot-De-Passe-1"), null));
+
+        for (int i = 1; i <= 4; i++) {
+            attemptLogin("0677777777", "mauvais")
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        }
+        attemptLogin("0677777777", "mauvais")
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("ACCOUNT_BLOCKED"));
+
+        // Même le bon mot de passe est refusé
+        attemptLogin("0677777777", "Bon-Mot-De-Passe-1")
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("ACCOUNT_BLOCKED"));
+
+        User saved = userRepository.findById(user.getId()).orElseThrow();
+        assertThat(saved.isBlocked()).isTrue();
+        assertThat(saved.getFailedAttempts()).isEqualTo(5);
+        assertThat(saved.getLockedAt()).isNotNull();
     }
 
     @Test
     void request_without_user_id_is_rejected() throws Exception {
         mvc.perform(get("/api/users/me"))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
     }
 
     private JsonNode login(String phone, String password) throws Exception {
         MvcResult result = mvc.perform(post("/api/auth/login")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
                                 {"phoneNumber": "%s", "password": "%s"}
                                 """.formatted(phone, password)))
-                .andExpect(status().isOk())
-                .andReturn();
+            .andExpect(status().isOk())
+            .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 
     private void changePassword(String userId, String current, String next) throws Exception {
         mvc.perform(post("/api/auth/change-password")
-                        .header(USER_ID, userId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
+                .header(USER_ID, userId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
                                 {"currentPassword": "%s", "newPassword": "%s"}
                                 """.formatted(current, next)))
-                .andExpect(status().isNoContent());
+            .andExpect(status().isNoContent());
     }
 
     private JsonNode createUser(String callerId, String phone, String role, String nationalId) throws Exception {
         MvcResult result = mvc.perform(post("/api/users")
-                        .header(USER_ID, callerId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
+                .header(USER_ID, callerId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
                                 {"phoneNumber": "%s", "firstName": "Test", "lastName": "CardFlow",
                                  "nationalId": "%s", "role": "%s"}
                                 """.formatted(phone, nationalId, role)))
-                .andExpect(status().isCreated())
-                .andReturn();
+            .andExpect(status().isCreated())
+            .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
     }
 }

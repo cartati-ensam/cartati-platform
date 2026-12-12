@@ -67,6 +67,13 @@ public class User {
     @Column(name = "created_by", updatable = false)
     private UUID createdBy;
 
+    /** Échecs de connexion consécutifs, remis à zéro après une connexion réussie. */
+    @Column(name = "failed_attempts", nullable = false, columnDefinition = "integer not null default 0")
+    private int failedAttempts;
+    /** Date du blocage automatique après trop d'échecs (null sinon). */
+    @Column(name = "locked_at")
+    private Instant lockedAt;
+
     /** Verrouillage optimiste : empêche deux modifications simultanées de s'écraser. */
     @Version
     private Long version;
@@ -90,6 +97,26 @@ public class User {
         user.mustChangePassword = true;
         user.createdAt = Instant.now();
         return user;
+    }
+
+    /** Compte un mauvais mot de passe ; bloque le compte quand le maximum est atteint. */
+    public void registerFailedLogin(int maxAttempts) {
+        this.failedAttempts++;
+        if (this.failedAttempts >= maxAttempts) {
+            this.status = UserStatus.BLOCKED;
+            this.lockedAt = Instant.now();
+        }
+    }
+
+    public void registerSuccessfulLogin() {
+        this.failedAttempts = 0;
+    }
+    public int getFailedAttempts() {
+        return failedAttempts;
+    }
+
+    public Instant getLockedAt() {
+        return lockedAt;
     }
 
     public void changePassword(String newPasswordHash) {
