@@ -3,6 +3,7 @@ package com.bankati.user.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -137,6 +138,16 @@ class AuthFlowIntegrationTest {
         mvc.perform(get("/api/users/me"))
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+    }
+
+    /**
+     * X-Correlation-Id est posé sur la réponse par la Gateway seule.
+     * Si user-service le posait aussi, le client le recevrait deux fois.
+     */
+    @Test
+    void user_service_does_not_set_the_correlation_header_itself() throws Exception {
+        mvc.perform(get("/api/users/me").header("X-Correlation-Id", "test-123"))
+            .andExpect(header().doesNotExist("X-Correlation-Id"));
     }
 
     private JsonNode login(String phone, String password) throws Exception {
