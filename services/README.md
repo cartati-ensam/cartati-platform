@@ -8,6 +8,17 @@ The supervisor's starter code (originally `bankati/backend`), adapted to the pla
 | `gateway-service` | 8080 | single entry point, correlation id, start of every trace |
 | `user-service` | 8081 | users and roles, database `users_db` |
 
+### user-service : créations autorisées par rôle
+
+| Créateur | Peut créer | Sinon |
+|---|---|---|
+| ADMIN  | ADMIN, AGENT, CLIENT | — |
+| AGENT  | CLIENT uniquement | 403 `ForbiddenOperationException` |
+| CLIENT | personne | 403 (bloqué dans `UserController`) |
+
+Règle appliquée dans `UserService.checkCreationAllowed`, couverte par `UserServiceTest`
+(`agent_can_create_a_client`, `agent_cannot_create_an_admin`, `agent_cannot_create_an_agent`).
+
 Build and test from the repo root (no local Maven needed):
 
 ```bash
@@ -19,7 +30,7 @@ matching `deploy/docker-compose.yml`, health probes, Prometheus metrics and Zipk
 
 Sprint 0 tickets (not done on purpose — the first two are graded tasks):
 
-- [ ] Planted bug: `UserService.checkCreationAllowed` lets an AGENT create an AGENT → `creatorRole == AGENT && requestedRole != CLIENT`, plus test `agent_cannot_create_an_agent`.
+- [x] (CFL-21) Planted bug: `UserService.checkCreationAllowed` lets an AGENT create an AGENT → `creatorRole == AGENT && requestedRole != CLIENT`, plus test `agent_cannot_create_an_agent`.
 - [ ] Block a user after 5 failed logins. `AuthService` is `@Transactional(readOnly = true)` at class level: the counter update needs its own read-write `@Transactional`, and must not be rolled back by the login failure exception (`noRollbackFor` or a separate bean).
 - [ ] Check "blocked" before checking the password; refuse `change-password` for blocked users.
 - [ ] Rename `com.cardflow` / `bankati` leftovers to `com.cartati`.
