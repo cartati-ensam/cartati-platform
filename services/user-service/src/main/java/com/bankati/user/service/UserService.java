@@ -103,7 +103,7 @@ public class UserService {
     }
 
     private void checkCreationAllowed(Role creatorRole, Role requestedRole) {
-        if (creatorRole == Role.AGENT && requestedRole == Role.ADMIN) {
+        if (creatorRole == Role.AGENT && requestedRole != Role.CLIENT) {
             throw new ForbiddenOperationException("Un agent ne peut créer que des clients");
         }
     }
