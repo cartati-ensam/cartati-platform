@@ -60,8 +60,8 @@ Frontend `merchant-web`: the shop and payment page (P1), the terminal for card o
 
 | Service | Port | Owner | DB | What it does |
 |---|---|---|---|---|
-| `issuer-auth-service` | 8087 | P5 | `issuer_db` | The cardholder's bank, and the only one that **holds the money**. Decides each authorization: card OK (asked live from card-service) + balance + limits, then debits, **in one locked transaction**. OTP, reversals, refunds (credit), top-ups for prepaid cards |
-| `card-service` | 8090 | P6 | `card_db` | The cards. Issues them (Luhn number, CVV stored as HMAC, expiry), limits, blocking/opposition, virtual cards, prepaid cards. Answers the issuer's **live card-check**. Publishes `card.status.changed` |
+| `issuer-auth-service` | 8087 | P5 | `issuer_db` | The cardholder's bank, and the only one that **holds the money**. Decides each authorization: card OK (asked live from card-service) + balance + limits, then debits, **in one locked transaction**. OTP, reversals, refunds (credit), top-ups for prepaid cards. Publishes `card.operation.recorded` |
+| `card-service` | 8090 | P6 | `card_db` | The cards. Issues them (Luhn number, CVV stored as HMAC, expiry), limits, blocking/opposition, virtual cards, prepaid cards. Answers the issuer's **live card-check**. Publishes `card.status.changed`; builds the card history from `card.operation.recorded` |
 | `reconciliation-service` | 8088 | P7 | `recon_db` | Evening. Takes the clearing file and compares it line by line with the issuer's ledger → report of missing transactions and amount mismatches |
 
 Frontend `cardholder-app` (P6): login, balance, operations, block a card, limits, virtual card, OTP entry, wallet (Ionic mobile).
@@ -71,7 +71,7 @@ Frontend `cardholder-app` (P6): login, balance, operations, block a card, limits
 | Kind | When | Examples |
 |---|---|---|
 | **REST, synchronous** | an answer is needed now | acquirer → switch → issuer → card (authorization) |
-| **RabbitMQ event, asynchronous** | inform others, no answer needed | `transaction.status.changed`, `card.status.changed`, `clearing.file.ready` |
+| **RabbitMQ event, asynchronous** | inform others, no answer needed | `transaction.status.changed`, `card.status.changed`, `card.operation.recorded`, `clearing.file.ready` (schemas in `contracts/events/`) |
 | **File** | once a day | clearing file B → C |
 
 Two IDs follow the money everywhere: **`transactionId`** (created by acquirer-service, the same in every service and every log line) and **`refundId`** (created by merchant-service, one per refund).
@@ -117,9 +117,10 @@ sequenceDiagram
     S->>I: same transactionId + otp
     I->>I: check OTP hash, then in ONE transaction: balance + limits + debit
     I-->>S: AUTORISEE + authorizationCode
+    I--)C: event card.operation.recorded (cardholder history)
     S-->>A: AUTORISEE
     A->>A: status AUTORISEE + outbox event
-    A--)A: publish transaction.status.changed → merchant, card
+    A--)A: publish transaction.status.changed → merchant
 ```
 
 The same path refuses a payment: `REFUSEE` + a refusal code, decided by whoever spots the problem.

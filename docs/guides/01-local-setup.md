@@ -147,7 +147,7 @@ cartati-team-a/
 │   │   │   ├── service/     ← create the payment (generates transactionId), status changes, 5 s timeout → EN_ATTENTE, polling
 │   │   │   ├── domain/      ← Payment, PaymentStatusHistory, OutboxEvent (tables of acquirer_db)
 │   │   │   ├── client/      ← SwitchClient: calls acquirer-switch.yaml (authorize, status, reversal)
-│   │   │   └── messaging/   ← publishes transaction.status.changed (read by merchant and card)
+│   │   │   └── messaging/   ← publishes transaction.status.changed (read by merchant-service)
 │   │   └── src/main/resources/db/migration/   ← V2__: payments, payment_status_history, outbox_events
 │   └── merchant-service/  (8083, P2)       ← the merchant's space: transactions, refunds, statements
 │       ├── src/main/java/com/cartati/merchant/
@@ -207,14 +207,14 @@ cartati-team-c/
 │   │   │   ├── service/     ← decision: card OK + balance + limits, then debit, in ONE locked transaction; OTP; reversals
 │   │   │   ├── domain/      ← Account, Authorization, LedgerEntry, OtpChallenge, DailySpend, Topup, CardSnapshot
 │   │   │   ├── client/      ← CardClient: live card check (status, CVV, expiry) for each authorization
-│   │   │   └── messaging/   ← consumes card.status.changed → card_snapshots (limits)
+│   │   │   └── messaging/   ← consumes card.status.changed → card_snapshots (limits); publishes card.operation.recorded
 │   │   └── src/main/resources/db/migration/   ← V2__: tables of issuer_db
 │   ├── card-service/  (8090, P6)            ← the cards: issue, block, limits, virtual and prepaid cards
 │   │   ├── src/main/java/com/cartati/card/
 │   │   │   ├── web/         ← cards for the cardholder app + internal card-check endpoint for issuer-auth
 │   │   │   ├── service/     ← Luhn number, CVV (stored as cvv_hmac), expiry, opposition, virtual card rules
 │   │   │   ├── domain/      ← CardHolder, Card, CardLimit, VirtualCard, PrepaidCard, WalletProvision …
-│   │   │   └── messaging/   ← publishes card.status.changed, consumes transaction.status.changed
+│   │   │   └── messaging/   ← publishes card.status.changed, consumes card.operation.recorded (card history)
 │   │   └── src/main/resources/db/migration/   ← V2__: tables of card_db
 │   └── reconciliation-service/  (8088, P7)  ← evening: compares the clearing file with the issuer's ledger
 │       ├── src/main/java/com/cartati/reconciliation/

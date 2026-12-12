@@ -1,0 +1,16 @@
+{
+  "eventId": "6a1c2a4e-1b2c-4d5e-8f90-123456789abc",
+  "eventType": "card.operation.recorded",
+  "schemaVersion": "1.0",
+  "occurredAt": "2027-01-15T10:00:01Z",
+  "operationId": "7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f",
+  "transactionId": "7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f",
+  "type": "AUTHORIZATION",
+  "cardId": "1b2c3d4e-0000-4000-8000-000000000001",
+  "status": "REFUSEE",
+  "refusalCode": "SOLDE_INSUFFISANT",
+  "amountMinor": 15000,
+  "currency": "MAD",
+  "merchantId": "M-001",
+  "balanceAfterMinor": 9000
+}

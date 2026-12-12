@@ -1,0 +1,13 @@
+{
+  "eventId": "8a1c2a4e-1b2c-4d5e-8f90-123456789abc",
+  "eventType": "clearing.file.ready",
+  "schemaVersion": "1.0",
+  "occurredAt": "2027-01-15T23:00:00Z",
+  "fileId": "CLR-20270115",
+  "businessDate": "2027-01-15",
+  "downloadPath": "/api/clearing/files/2027-01-15",
+  "transactionCount": 2,
+  "totalAmountMinor": 12000,
+  "currency": "MAD",
+  "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+}

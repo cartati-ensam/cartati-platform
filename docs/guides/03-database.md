@@ -24,8 +24,8 @@ To change it, edit the DATA section of `build_db_pdf.py` and run it again. Never
 | P4 | `fraud_db` (fraud) | `fraud_rules`, `fraud_events`, `card_profiles` |
 | P4 | `token_db` (token) | `tokens` (encrypted PAN), `cryptograms` (`UNIQUE(token, nonce)` = anti-replay), `token_usage_log` |
 | P4 | `clearing_db` (clearing) | `clearing_batches` (one per date), `clearing_items` (`UNIQUE(operation_id, item_type)`) |
-| P5 | `issuer_db` (issuer) | `accounts` (balance, hold, `version`), `authorizations`, `ledger_entries` (`UNIQUE(operation_id, entry_type)`), `otp_challenges`, `daily_spend`, `topups`, `card_snapshots` (limits only), `processed_events` |
-| P6 | `card_db` (card) | `card_holders`, `cards` (encrypted PAN, `cvv_hmac`, status), `card_limits`, `virtual_cards`, `prepaid_cards`, `wallet_provisions`, `card_status_history`, `card_transactions`, `outbox_events`, `processed_events` |
+| P5 | `issuer_db` (issuer) | `accounts` (balance, hold, `version`), `authorizations`, `ledger_entries` (`UNIQUE(operation_id, entry_type)`), `otp_challenges`, `daily_spend`, `topups`, `card_snapshots` (limits only), `processed_events`, `outbox_events` |
+| P6 | `card_db` (card) | `card_holders`, `cards` (encrypted PAN, `cvv_hmac`, status), `card_limits`, `virtual_cards`, `prepaid_cards`, `wallet_provisions`, `card_status_history`, `card_transactions` (PK `operation_id` + `type`), `outbox_events`, `processed_events` |
 | P7 | `users_db` (users) | `users` (login by `phone_number`, role, `failed_attempts`, `locked_at`), `login_attempts`, `refresh_tokens` |
 | P7 | `recon_db` (recon) | `recon_runs`, `clearing_records`, `issuer_records`, `discrepancies` |
 
@@ -35,7 +35,8 @@ To change it, edit the DATA section of `build_db_pdf.py` and run it again. Never
 |---|---|---|
 | acquirer → switch → issuer | REST (authorize) | `transaction_id`, amount, card data (never stored in clear) |
 | issuer → card-service | REST, **live** for each authorization | status, CVV and expiry check: a blocked card is never accepted |
-| acquirer → merchant, card | event `transaction.status.changed` | status of each payment |
+| acquirer → merchant | event `transaction.status.changed` | status of each payment |
+| issuer-auth → card | event `card.operation.recorded` | each operation on a card (`cardId`), for the cardholder history |
 | card → issuer | event `card.status.changed` | limits copied into `card_snapshots` |
 | merchant → switch → issuer | REST (refund) | `refund_id`, `transaction_id`, amount |
 | switch → fraud / token | REST | `pan_hash` + amount / token + cryptogram |

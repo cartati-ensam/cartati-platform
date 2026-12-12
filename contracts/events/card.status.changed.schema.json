@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartati/contracts/events/card.status.changed.schema.json",
+  "title": "Event card.status.changed (v1.0)",
+  "$comment": "EXCHANGE: cards (topic, durable). ROUTING KEY: card.status.changed. PRODUCER: card-service (Team C, P6), through its outbox_events table, in the same DB transaction as the change. CONSUMER: issuer-auth-service (Team C, P5), queue issuer-auth-service.card.status.changed: updates card_snapshots (limits only). RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) published when a card is issued, when its status changes (block, opposition, close) and when its limits change; it always carries the full current state, never a diff. (2) sequence = cards.version after the change; the consumer ignores an older sequence. (3) BLOCKING IS NOT DECIDED FROM THIS EVENT: issuer-auth asks card-service live for status, CVV and expiry on every authorization. status here is for information and for the cardholder history. (4) maxBalanceMinor is present only for PREPAID cards.",
+  "description": "A card was issued or its status or limits changed. Carries the full current state of the card.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "cardId", "sequence", "accountId", "productType", "status", "dailyLimitMinor", "monthlyLimitMinor"],
+  "properties": {
+    "eventId": { "$ref": "#/$defs/uuid", "description": "Unique per message. The consumer stores it in processed_events and ignores a duplicate." },
+    "eventType": { "const": "card.status.changed" },
+    "schemaVersion": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "occurredAt": { "$ref": "#/$defs/utc" },
+    "cardId": { "$ref": "#/$defs/uuid", "description": "card_db.cards.id. Never the card number." },
+    "sequence": { "type": "integer", "minimum": 0, "description": "cards.version after this change." },
+    "accountId": { "$ref": "#/$defs/uuid", "description": "issuer_db.accounts.id the card debits." },
+    "productType": { "enum": ["CLASSIC", "PREPAID", "VIRTUAL"] },
+    "status": { "enum": ["ACTIVE", "BLOCKED", "OPPOSED", "CLOSED"], "description": "Same values as card_db.cards.status (+ CLOSED for a closed prepaid card). Expiry is a date, not a status." },
+    "reason": { "type": "string", "maxLength": 200, "description": "Why the status changed (e.g. carte perdue). Free text, no personal data." },
+    "dailyLimitMinor": { "type": "integer", "minimum": 0, "description": "Cents." },
+    "monthlyLimitMinor": { "type": "integer", "minimum": 0, "description": "Cents." },
+    "maxBalanceMinor": { "type": "integer", "minimum": 0, "description": "PREPAID only: maximum balance allowed by the identification level, in cents." }
+  },
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "utc": { "type": "string", "format": "date-time", "pattern": "Z$" }
+  }
+}
