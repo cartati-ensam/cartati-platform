@@ -6,6 +6,9 @@ spring:
     name: gateway-service
   cloud:
     gateway:
+      # Sécurité : si un service en aval renvoie aussi X-Correlation-Id, on n'en garde qu'un.
+      default-filters:
+        - DedupeResponseHeader=X-Correlation-Id, RETAIN_FIRST
       routes:
         - id: user-service-auth
           uri: lb://user-service
