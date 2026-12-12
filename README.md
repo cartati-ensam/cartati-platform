@@ -12,7 +12,7 @@ what belongs to everyone:
 | `docs/` | conventions, ADRs, AI-usage log, report | everyone |
 
 **Start here:** [1 · Local setup and how to work](docs/guides/01-local-setup.md) ·
-[2 · Working in Jira](docs/guides/02-jira.md) · [3 · Database structure](docs/guides/03-database.md)
+[2 · Working in Jira](docs/guides/02-jira.md) · [3 · Database structure](docs/guides/03-database.md) · [4 · Services and flows](docs/guides/04-services-and-flows.md)
 
 Team repos: [`cartati-team-a`](https://github.com/cartati-ensam/cartati-team-a) ·
 [`cartati-team-b`](https://github.com/cartati-ensam/cartati-team-b) ·
