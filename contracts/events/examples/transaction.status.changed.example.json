@@ -1,0 +1,17 @@
+{
+  "eventId": "3f1c2a4e-1b2c-4d5e-8f90-123456789abc",
+  "eventType": "transaction.status.changed",
+  "schemaVersion": "1.0",
+  "occurredAt": "2027-01-15T10:00:02Z",
+  "transactionId": "7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f",
+  "sequence": 2,
+  "merchantId": "M-001",
+  "terminalId": "T-01",
+  "previousStatus": "EN_ATTENTE",
+  "status": "AUTORISEE",
+  "authorizationCode": "A1B2C3",
+  "amountMinor": 15000,
+  "capturedAmountMinor": 0,
+  "currency": "MAD",
+  "maskedPan": "497010******1234"
+}

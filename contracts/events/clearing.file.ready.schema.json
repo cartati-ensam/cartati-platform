@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartati/contracts/events/clearing.file.ready.schema.json",
+  "title": "Event clearing.file.ready (v1.0)",
+  "$comment": "EXCHANGE: clearing (topic, durable). ROUTING KEY: clearing.file.ready. PRODUCER: clearing-service (Team B, P4), through its outbox, once the batch of the day is stored. CONSUMER: reconciliation-service (Team C, P7), queue reconciliation-service.clearing.file.ready: downloads the file, then starts the reconciliation run. The event is only a notification: the file itself follows contracts/clearing-file.schema.json and is downloaded, never sent inside the message. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) fileId, transactionCount and totalAmountMinor are equal to the file's fileId, totals.count and totals.amountMinor. (2) sha256 is the hash of the exact bytes served by downloadPath; reconciliation refuses a file whose hash differs. (3) Generating the same date twice gives the same file, so the event may be published again with the same fileId and sha256; reconciliation ignores a fileId it already reconciled (recon_runs.run_date is UNIQUE).",
+  "description": "The end-of-day clearing file is ready to download.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "fileId", "businessDate", "downloadPath", "transactionCount", "totalAmountMinor", "currency", "sha256"],
+  "properties": {
+    "eventId": { "$ref": "#/$defs/uuid", "description": "Unique per message. The consumer stores it in processed_events and ignores a duplicate." },
+    "eventType": { "const": "clearing.file.ready" },
+    "schemaVersion": { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "occurredAt": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "fileId": { "type": "string", "pattern": "^CLR-[0-9]{8}$", "description": "Same as the file's fileId." },
+    "businessDate": { "type": "string", "format": "date", "description": "The day covered (UTC)." },
+    "downloadPath": {
+      "type": "string",
+      "pattern": "^/api/clearing/files/[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "description": "Path on clearing-service, e.g. /api/clearing/files/2027-01-15. A path, not a full URL: the consumer finds the host through Eureka."
+    },
+    "transactionCount": { "type": "integer", "minimum": 0, "description": "= totals.count of the file." },
+    "totalAmountMinor": { "type": "integer", "description": "= totals.amountMinor of the file (net, can be negative)." },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Hex SHA-256 of the file, to detect a truncated or changed download." }
+  },
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+  }
+}

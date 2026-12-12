@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cartati/contracts/events/transaction.status.changed.schema.json",
+  "title": "Event transaction.status.changed (v1.0)",
+  "$comment": "EXCHANGE: payments (topic, durable). ROUTING KEY: transaction.status.changed. PRODUCER: acquirer-service (Team A, P1), through its outbox_events table, in the same DB transaction as the status change. CONSUMER: merchant-service (Team A, P2), queue merchant-service.transaction.status.changed: fills merchant_transactions. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) one event per status change of acquirer_db.payments. (2) sequence = payments.version after the change; a consumer ignores an event whose sequence is not greater than the one it already stored (RabbitMQ does not guarantee order). (3) refusalCode is present only when status = REFUSEE. (4) REMBOURSEE is never published here: refunds belong to merchant-service, which computes it itself. (5) The envelope (eventId, eventType, schemaVersion, occurredAt) is the same in every CARTATI event.",
+  "description": "A payment changed status at the acquiring bank.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "schemaVersion", "occurredAt", "transactionId", "sequence", "merchantId", "terminalId", "status", "amountMinor", "capturedAmountMinor", "currency", "maskedPan"],
+  "properties": {
+    "eventId": { "$ref": "#/$defs/uuid", "description": "Unique per message. The consumer stores it in processed_events and ignores a duplicate." },
+    "eventType": { "const": "transaction.status.changed" },
+    "schemaVersion": { "type": "string", "pattern": "^1\\.[0-9]+$", "description": "1.x: only optional fields can be added. A breaking change needs a new routing key (…v2)." },
+    "occurredAt": { "$ref": "#/$defs/utc", "description": "When the status changed (not when the message was sent)." },
+    "transactionId": { "$ref": "#/$defs/uuid", "description": "Created by acquirer-service, unchanged end to end." },
+    "sequence": { "type": "integer", "minimum": 0, "description": "payments.version after this change. Used to drop events that arrive out of order." },
+    "merchantId": { "type": "string", "minLength": 1 },
+    "terminalId": { "type": "string", "minLength": 1 },
+    "previousStatus": { "anyOf": [{ "$ref": "#/$defs/status" }, { "type": "null" }], "description": "null when the payment is created." },
+    "status": { "$ref": "#/$defs/status" },
+    "refusalCode": { "$ref": "#/$defs/refusalCode", "description": "Only when status = REFUSEE." },
+    "authorizationCode": { "type": "string", "description": "Given by the issuer when the payment is AUTORISEE." },
+    "amountMinor": { "type": "integer", "minimum": 1, "description": "Amount asked, in cents." },
+    "capturedAmountMinor": { "type": "integer", "minimum": 0, "description": "Amount captured so far, in cents. merchant-service checks refunds against it." },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217, e.g. MAD." },
+    "maskedPan": { "$ref": "#/$defs/maskedPan" }
+  },
+  "$defs": {
+    "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "utc": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "status": {
+      "enum": ["EN_ATTENTE", "AUTORISEE", "REFUSEE", "ANNULEE", "CAPTUREE"],
+      "description": "Same values as common.yaml TransactionStatus, without REMBOURSEE (see rule 4)."
+    },
+    "refusalCode": {
+      "enum": ["SOLDE_INSUFFISANT", "CARTE_BLOQUEE", "CARTE_EXPIREE", "PLAFOND_DEPASSE", "OTP_INVALIDE", "SUSPICION_FRAUDE", "BANQUE_INDISPONIBLE"],
+      "description": "Same values as common.yaml RefusalCode. Keep both lists in sync."
+    },
+    "maskedPan": {
+      "type": "string",
+      "pattern": "^[0-9]{4,6}\\*+[0-9]{4}$",
+      "description": "Masked card number only (4970********1234). NEVER the full PAN, CVV or OTP."
+    }
+  }
+}

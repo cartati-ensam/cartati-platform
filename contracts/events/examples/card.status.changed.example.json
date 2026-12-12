@@ -1,0 +1,15 @@
+{
+  "eventId": "5a1c2a4e-1b2c-4d5e-8f90-123456789abc",
+  "eventType": "card.status.changed",
+  "schemaVersion": "1.0",
+  "occurredAt": "2027-01-15T09:00:00Z",
+  "cardId": "1b2c3d4e-0000-4000-8000-000000000001",
+  "sequence": 3,
+  "accountId": "2b2c3d4e-0000-4000-8000-000000000002",
+  "productType": "PREPAID",
+  "status": "BLOCKED",
+  "reason": "carte perdue",
+  "dailyLimitMinor": 500000,
+  "monthlyLimitMinor": 2000000,
+  "maxBalanceMinor": 1000000
+}

@@ -12,7 +12,7 @@ from reportlab.platypus import Paragraph, Table, TableStyle
 from reportlab.pdfgen import canvas
 
 OUT = Path(__file__).with_name("CARTATI_database_v2.pdf")
-VERSION = "v2 - 2026-12-11"
+VERSION = "v2.1 - 2026-12-12"
 
 # ---------------------------------------------------------------- DATA
 # Field helpers. flag: None = unchanged from v1, "new", "chg" (changed), "rem" (removed).
@@ -69,6 +69,10 @@ CHANGES = [
      "failed_attempts and locked_at support the '5 failed logins' ticket. Roles to add: MERCHANT (merchant space) and "
      "ENSEIGNANT (fault mode is teacher only). card_holders loses first/last name (they live in users). "
      "merchants gets owner_user_id. fault_rules.activated_by is a UUID that points to users.id."),
+    ("Card history from the issuer (v2.1, CFL-27)",
+     "card-service could not link transaction.status.changed to a card: the acquirer only knows the masked PAN. "
+     "issuer-auth-service now publishes card.operation.recorded (cardId, operationId, type) through a new issuer_db.outbox_events. "
+     "card_transactions is keyed by (operation_id, type). transaction.status.changed now feeds merchant-service only."),
     ("Smaller fixes",
      "created_at on every table. UNIQUE(merchant_id, statement_date) on daily_statements. clearing_batches.total_cents. "
      "fraud_events.reason. topups.account_id. RabbitMQ instead of Kafka; event names unchanged."),
@@ -96,7 +100,6 @@ PAGES = [
         "outgoing": [
             ("P3 · switch POST /api/switch/authorizations", "transaction_id (timeout 5 s -> EN_ATTENTE, then poll)"),
             ("P2 · merchant_db.merchant_transactions", "event transaction.status.changed"),
-            ("P6 · card_db.card_transactions", "event transaction.status.changed"),
             ("P2 · merchant_db.merchants", "merchant_id (reference)"),
         ],
         "notes": [
@@ -239,6 +242,8 @@ PAGES = [
                 new("max_balance_cents", "prepaid"), rem("status", "checked live at card-service"),
                 rem("expiry_month / expiry_year", "checked live"), new("updated_at")]),
             ("processed_events", [f("event_id", "PK"), f("processed_at")]),
+            ("outbox_events", [new("id", "PK"), new("event_type", "card.operation.recorded"),
+                               new("payload", "cardId, never PAN"), new("created_at"), new("published_at")]),
         ])],
         "incoming": [
             ("P3 · switch", "authorizations, reversals, refunds"),
@@ -248,6 +253,7 @@ PAGES = [
         "outgoing": [
             ("P6 · card-service (synchronous)", "check status, CVV, expiry for each authorization"),
             ("P7 · recon_db.issuer_records", "ledger read through the issuer API"),
+            ("P6 · card_db.card_transactions", "event card.operation.recorded"),
         ],
         "notes": [
             "Check balance + debit in ONE local transaction (version or FOR UPDATE).",
@@ -265,7 +271,7 @@ PAGES = [
                 f("id", "PK"), f("holder_id", "FK -> card_holders"), f("product_type", "CLASSIC, PREPAID, VIRTUAL"),
                 f("pan_encrypted"), f("pan_masked"), chg("pan_hash", "UNIQUE · HMAC"),
                 chg("cvv_hmac", "was cvv_encrypted"), f("expiry_month"), f("expiry_year"),
-                f("status", "ACTIVE, BLOCKED, OPPOSED"), f("account_id", "-> issuer accounts (ref)"), f("version"), CREATED]),
+                chg("status", "ACTIVE, BLOCKED, OPPOSED, CLOSED"), f("account_id", "-> issuer accounts (ref)"), f("version"), CREATED]),
             ("card_limits", [f("card_id", "PK · FK -> cards"), f("daily_limit_cents"), f("monthly_limit_cents")]),
             ("virtual_cards", [f("card_id", "PK · FK -> cards"), f("parent_card_id", "FK -> cards"), f("single_use"),
                                f("max_amount_cents"), f("merchant_id"), f("valid_until")]),
@@ -274,14 +280,15 @@ PAGES = [
                                    f("status"), CREATED]),
             ("card_status_history", [f("id", "PK"), f("card_id", "FK -> cards"), f("from_status"),
                                      f("to_status"), f("actor"), CREATED]),
-            ("card_transactions", [f("transaction_id", "PK"), f("card_id", "FK -> cards"), f("amount_cents"),
+            ("card_transactions", [new("operation_id", "PK part 1"), new("type", "PK part 2 · AUTHORIZATION…"),
+                                   chg("transaction_id", "no longer the PK"), f("card_id", "FK -> cards"), f("amount_cents"),
                                    f("status"), f("occurred_at")]),
             ("outbox_events", [f("id", "PK"), f("event_type"), f("payload"), CREATED, f("published_at")]),
             ("processed_events", [f("event_id", "PK"), f("processed_at")]),
         ])],
         "incoming": [
             ("P5 · issuer-auth (synchronous)", "card check: status, CVV, expiry"),
-            ("P1 · acquirer outbox", "event transaction.status.changed"),
+            ("P5 · issuer outbox", "event card.operation.recorded"),
         ],
         "outgoing": [
             ("P5 · issuer_db.card_snapshots", "event card.status.changed (limits)"),
