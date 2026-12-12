@@ -38,6 +38,15 @@ components:
       format: uuid          # e.g. 3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c
       description: Created by Team A, unchanged end to end.
 
+    # ── The id of ONE refund, end to end ────────────────────────────────────
+    #  Created by merchant-service (Team A) when a merchant refunds a captured
+    #  payment (total or partial), then copied UNCHANGED by switch, issuer,
+    #  clearing and reconciliation.
+    RefundId:
+      type: string
+      format: uuid
+      description: Created by merchant-service (Team A), unchanged end to end.
+
     # ── Money ──────────────────────────────────────────────────────────────
     #  Always an INTEGER number of cents ("minor units"):
     #      12.50 MAD  →  1250
@@ -59,23 +68,25 @@ components:
     # ── The life of a payment ──────────────────────────────────────────────
     #  EN_ATTENTE  = waiting: sent, no final answer yet (e.g. after a timeout).
     #                NEVER treated as accepted.
-    #  AUTORISEE   = approved by the issuer, money held on the account.
-    #  REFUSEE     = refused (see refusalCode). Final.
-    #  ANNULEE     = cancelled / reversed before capture. Final.
-    #  CAPTUREE    = the merchant really collects the money (goes in the
-    #                evening clearing file).
-    #  REMBOURSEE  = refunded to the customer (total or partial).
+    #  OTP_REQUIRED = waiting for the cardholder's 6-digit OTP (resubmitted
+    #                 with the same transactionId).
+    #  AUTORISEE    = approved by the issuer, money held on the account.
+    #  REFUSEE      = refused (see refusalCode). Final.
+    #  ANNULEE      = cancelled / reversed before capture. Final.
+    #  CAPTUREE     = the merchant really collects the money (goes in the
+    #                 evening clearing file).
+    #  REMBOURSEE   = refunded to the customer (total or partial).
     #
     #  Any transition not listed below must be refused by the code.
-    #  TODO (workshop): add OTP_REQUIRED (waiting for the cardholder's code).
     TransactionStatus:
       type: string
-      enum: [EN_ATTENTE, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
+      enum: [EN_ATTENTE, OTP_REQUIRED, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
       description: |
         Allowed transitions:
-          EN_ATTENTE -> AUTORISEE | REFUSEE | ANNULEE
-          AUTORISEE  -> CAPTUREE | ANNULEE
-          CAPTUREE   -> REMBOURSEE (total or partial)
+          EN_ATTENTE   -> OTP_REQUIRED | AUTORISEE | REFUSEE | ANNULEE
+          OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE
+          AUTORISEE    -> CAPTUREE | ANNULEE
+          CAPTUREE     -> REMBOURSEE (total or partial)
         REFUSEE, ANNULEE, REMBOURSEE (total) are final.
 
     # ── Why a payment was refused (only when status = REFUSEE) ────────────
@@ -90,7 +101,8 @@ components:
         - OTP_INVALIDE           # wrong or expired one-time code (issuer)
         - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
         - BANQUE_INDISPONIBLE    # issuer did not answer in time (decided by the switch)
-        # TODO (workshop): CVV_INVALIDE? CARTE_INCONNUE? Decide together.
+        - CVV_INVALIDE           # wrong CVV (card-service)
+        - CARTE_INCONNUE         # unknown card / BIN route not found (switch or card-service)
 
     # ── Card number safe to show and to store ──────────────────────────────
     #  First 6 digits (BIN: identifies the bank) + stars + last 4 digits.
