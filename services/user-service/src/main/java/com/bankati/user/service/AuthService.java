@@ -30,26 +30,33 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    static final int MAX_FAILED_ATTEMPTS = 5;
 
     public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
     }
 
+    @Transactional(noRollbackFor = {InvalidCredentialsException.class, AccountBlockedException.class})
     public LoginResponse login(LoginRequest request) {
         // Même erreur que le login soit inconnu ou le mot de passe faux :
         // on ne révèle pas quels numéros existent.
         User user = userRepository.findByPhoneNumber(request.phoneNumber())
                 .orElseThrow(InvalidCredentialsException::new);
 
-        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
-            log.info("Échec de connexion pour l'utilisateur id={}", user.getId());
-            throw new InvalidCredentialsException();
-        }
-        if (user.isBlocked()) {
+        if (user.isBlocked()) {                       // vérifié AVANT le mot de passe
             throw new AccountBlockedException();
         }
-
+        if (!passwordEncoder.matches(request.password(), user.getPasswordHash())) {
+            user.registerFailedLogin(MAX_FAILED_ATTEMPTS);
+            log.info("Échec de connexion id={} echecs={}", user.getId(), user.getFailedAttempts());
+            if (user.isBlocked()) {
+                log.warn("Compte bloqué après {} échecs id={}", MAX_FAILED_ATTEMPTS, user.getId());
+                throw new AccountBlockedException(); // 5e échec → 403
+            }
+            throw new InvalidCredentialsException();// échecs 1 à 4 → 401
+        }
+        user.registerSuccessfulLogin();
         log.info("Connexion réussie id={} role={}", user.getId(), user.getRole());
         return new LoginResponse(user.getId(), user.getRole(), user.isMustChangePassword());
     }
