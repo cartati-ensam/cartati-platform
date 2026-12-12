@@ -80,6 +80,13 @@ class UserServiceTest {
                 .isInstanceOf(ForbiddenOperationException.class);
         verify(userRepository, never()).save(any());
     }
+    @Test
+    void agent_cannot_create_an_agent() {
+        assertThatThrownBy(() -> userService.createUser(request("0644444444", Role.AGENT), agent))
+            .isInstanceOf(ForbiddenOperationException.class);
+        verify(userRepository, never()).save(any());
+    }
+
 
     @Test
     void creation_is_refused_when_phone_number_already_exists() {
