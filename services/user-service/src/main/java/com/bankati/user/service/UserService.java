@@ -61,6 +61,10 @@ public class UserService {
         if (userRepository.existsByNationalId(request.nationalId())) {
             throw new DuplicateUserException("numéro de CIN");
         }
+        if (request.email() != null && !request.email().isBlank()
+                && userRepository.existsByEmailIgnoreCase(request.email().trim())) {
+            throw new DuplicateUserException("email");
+        }
 
         String temporaryPassword = passwordGenerator.generate();
         User user = User.create(

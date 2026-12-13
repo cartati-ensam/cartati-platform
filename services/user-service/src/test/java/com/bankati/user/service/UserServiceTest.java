@@ -98,6 +98,24 @@ class UserServiceTest {
     }
 
     @Test
+    void creation_is_refused_when_email_already_exists() {
+        when(userRepository.existsByEmailIgnoreCase("sara@example.ma")).thenReturn(true);
+        CreateUserRequest withEmail = new CreateUserRequest(
+                "0666666666", "Sara", "Alaoui", " sara@example.ma ", "CIN0666666666", Role.CLIENT);
+
+        assertThatThrownBy(() -> userService.createUser(withEmail, admin))
+                .isInstanceOf(DuplicateUserException.class);
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void blank_email_is_stored_as_null() {
+        User user = User.create("0677777777", "Sara", "Alaoui", "  ", "AB777777", Role.CLIENT, "hash", null);
+
+        assertThat(user.getEmail()).isNull();
+    }
+
+    @Test
     void admin_cannot_block_himself() {
         assertThatThrownBy(() -> userService.block(admin.id(), admin))
                 .isInstanceOf(ForbiddenOperationException.class);
