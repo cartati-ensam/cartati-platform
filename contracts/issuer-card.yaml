@@ -1,0 +1,222 @@
+# =============================================================================
+#  CONTRACT: Team C internal — issuer-auth-service ──calls──▶ card-service
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    The LIVE card check (CFL-39). For every authorization, issuer-auth-service
+#    (P5) asks card-service (P6): "does this card exist, is it usable, are the
+#    expiry and the CVV right?" before touching any money.
+#    card-service implements it, issuer-auth-service calls it.
+#
+#  WHY LIVE, AND NOT FROM A COPY?
+#    A blocked card must NEVER be accepted. issuer_db.card_snapshots keeps only
+#    the limits: status and expiry were removed from it on purpose, so nobody
+#    decides on stale data (database v2.1). card.status.changed is NOT used to
+#    decide blocking.
+#
+#  WHY card-service DOES THE CHECK (and not the issuer)?
+#    Only card-service has the HMAC key. It finds the card by
+#    pan_hash = HMAC(key, "PAN|" + pan) and compares
+#    cvv_hmac = HMAC(key, "CVV|" + pan + "|" + cvv) (see CardCrypto).
+#    So the issuer sends the PAN / CVV it received from the switch, and
+#    card-service answers with ids and a result, never with secrets.
+#
+#  WHERE IT SITS IN THE PAYMENT
+#    switch ──POST /api/v1/authorizations──▶ issuer-auth
+#                                             │ 1. this call (card check)
+#                                             │ 2. OTP if needed
+#                                             │ 3. limits + balance + debit, ONE locked transaction
+#    switch ◀───── AUTORISEE / REFUSEE ───────┘
+#
+#  TIMEOUTS (ADR-0002, nested)
+#    card-service answers in < 500 ms. issuer-auth waits 500 ms at most,
+#    inside its own 2 s budget (switch 3 s, acquirer 5 s).
+#    No answer, a 5xx or a broken body → the issuer REFUSES. A payment is
+#    never accepted because the card check could not be done.
+#    No retry: the 2 s budget is too short and the switch will retry anyway.
+#
+#  SECURITY
+#    - Internal only: /internal/** is NOT routed by gateway-service. Only
+#      issuer-auth-service calls it, through Eureka (lb://card-service).
+#    - POST and not GET: the PAN must never appear in a URL (URLs are logged).
+#    - Neither side logs the body. Log transactionId, cardId and result only.
+#    - The response never contains the PAN, the CVV or the expiry.
+#
+#  READ-ONLY AND IDEMPOTENT
+#    The check changes nothing in card_db, so calling it twice with the same
+#    transactionId is harmless (OTP resubmit, duplicate from the switch).
+#    A single-use virtual card is marked used by card-service when it consumes
+#    card.operation.recorded (AUTHORIZATION / AUTORISEE), not here.
+#    Two simultaneous payments with the same single-use virtual card: the
+#    issuer refuses the second one itself, under its account lock, because an
+#    AUTORISEE authorization already exists for that card_id.
+#
+#  FROM result TO THE REFUSAL CODE SENT TO THE SWITCH (decided by issuer-auth)
+#    OK                        → continue (OTP, limits, balance)
+#    UNKNOWN_CARD              → CARTE_BLOQUEE   (CARTE_INCONNUE if added to common.yaml)
+#    BLOCKED, OPPOSED, CLOSED  → CARTE_BLOQUEE
+#    EXPIRED, EXPIRY_MISMATCH  → CARTE_EXPIREE
+#    CVV_MISMATCH              → CARTE_BLOQUEE   (CVV_INVALIDE if added to common.yaml)
+#    VIRTUAL_EXPIRED           → CARTE_EXPIREE
+#    VIRTUAL_ALREADY_USED      → CARTE_EXPIREE
+#    VIRTUAL_AMOUNT_EXCEEDED   → PLAFOND_DEPASSE
+#    VIRTUAL_WRONG_MERCHANT    → CARTE_BLOQUEE
+#    timeout / 5xx             → BANQUE_INDISPONIBLE (to confirm at the workshop)
+#
+#  STATUS: DRAFT v0.1.0 (CFL-39). Becomes official when tagged with the other
+#  contracts (contracts-v1.0). Only Team C must approve it (P5 + P6).
+#
+#  OPEN QUESTIONS (contracts workshop):
+#    - Add CARTE_INCONNUE and CVV_INVALIDE to common.yaml RefusalCode?
+#      (common.yaml already has this TODO.) Until then, the mapping above.
+#    - Which refusal code when card-service is down: BANQUE_INDISPONIBLE is
+#      "decided by the switch" today.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — Issuer → Card (internal card check)
+  version: 0.1.0
+  description: |
+    Provider: card-service (Team C, P6). Consumer: issuer-auth-service (Team C, P5).
+    Internal: not exposed through the gateway.
+    card-service must answer in under 500 ms; issuer-auth refuses the payment if it does not.
+
+servers:
+  - url: http://localhost:8090   # card-service port when run locally
+
+paths:
+
+  # ── Live card check, once per authorization ───────────────────────────────
+  #  Always 200 when the request is well formed, whatever the result: a
+  #  refused card is a normal business answer, not an error. The issuer only
+  #  has to read "result".
+  /internal/v1/cards/verify:
+    post:
+      operationId: verifyCard
+      summary: Check that a card can pay (exists, usable, expiry, CVV, virtual-card rules). Read-only.
+      description: |
+        Called by issuer-auth-service for every authorization, before any money moves.
+        Read-only and idempotent. Answers in under 500 ms; past that, the issuer refuses the payment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CardVerificationRequest' }
+      responses:
+        '200':
+          description: The check result (OK or the reason the card cannot pay).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CardVerificationResponse' }
+              examples:
+                ok:
+                  summary: Card can pay
+                  value:
+                    transactionId: 7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f
+                    result: OK
+                    cardId: 1b2c3d4e-0000-4000-8000-000000000001
+                    accountId: 2b2c3d4e-0000-4000-8000-000000000002
+                    productType: CLASSIC
+                    status: ACTIVE
+                    maskedPan: '497010******1234'
+                    checkedAt: '2027-01-15T10:00:00Z'
+                blocked:
+                  summary: Card blocked by its holder
+                  value:
+                    transactionId: 7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f
+                    result: BLOCKED
+                    cardId: 1b2c3d4e-0000-4000-8000-000000000001
+                    accountId: 2b2c3d4e-0000-4000-8000-000000000002
+                    productType: CLASSIC
+                    status: BLOCKED
+                    maskedPan: '497010******1234'
+                    checkedAt: '2027-01-15T10:00:00Z'
+                unknown:
+                  summary: No card with this number
+                  value:
+                    transactionId: 7d9f1c2a-4b3e-4c5d-9e8f-0a1b2c3d4e5f
+                    result: UNKNOWN_CARD
+                    checkedAt: '2027-01-15T10:00:00Z'
+        '400':
+          description: Malformed request (missing field, wrong format). Never echoes the PAN or CVV.
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+
+    # What issuer-auth SENDS (copied from the switch's AuthorizationRequest)
+    CardVerificationRequest:
+      type: object
+      required: [transactionId, pan, expiry, amountMinor]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }   # for logs and tracing only
+        pan:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          writeOnly: true
+          description: Full PAN. card-service turns it into pan_hash to find the card. Never logged, never stored here.
+        expiry:
+          type: string
+          pattern: '^(0[1-9]|1[0-2])/[0-9]{2}$'
+          description: MM/YY as typed by the customer. Must equal the card's expiry_month / expiry_year.
+        cvv:
+          type: string
+          pattern: '^[0-9]{3}$'
+          writeOnly: true
+          description: |
+            Compared with cards.cvv_hmac. Absent → the CVV is not checked (e.g. a WALLET_QR payment,
+            where the token cryptogram replaces it). Present and wrong → CVV_MISMATCH.
+        channel:
+          type: string
+          enum: [ECOMMERCE, TERMINAL, WALLET_QR]
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }   # virtual card: max amount
+        merchantId:
+          type: string
+          description: Virtual card locked to one merchant → compared with virtual_cards.merchant_id.
+
+    # What card-service ANSWERS
+    CardVerificationResponse:
+      type: object
+      required: [transactionId, result, checkedAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        result: { $ref: '#/components/schemas/CardCheckResult' }
+        cardId:
+          type: string
+          format: uuid
+          description: card_db.cards.id. Present whenever the card exists (even if refused), so the issuer can record the refusal for this card.
+        accountId:
+          type: string
+          format: uuid
+          description: issuer_db.accounts.id that the card debits. Present whenever the card exists.
+        productType:
+          type: string
+          enum: [CLASSIC, PREPAID, VIRTUAL]
+        status:
+          type: string
+          enum: [ACTIVE, BLOCKED, OPPOSED, CLOSED]
+          description: Current card status, for information. Decide on "result", not on this field.
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        checkedAt: { type: string, format: date-time }
+
+    # Why a card can or cannot pay. Only card-service decides these; the issuer
+    # maps them to the RefusalCode it sends to the switch (table in the header).
+    # Checked in this order; the first failure is returned.
+    CardCheckResult:
+      type: string
+      enum:
+        - OK                       # the card can pay: go on with OTP, limits, balance
+        - UNKNOWN_CARD             # no card with this pan_hash
+        - BLOCKED                  # blocked by the holder (lost, temporary)
+        - OPPOSED                  # opposition (stolen, fraud): final
+        - CLOSED                   # closed card (e.g. closed prepaid card)
+        - EXPIRED                  # the card's expiry date has passed
+        - EXPIRY_MISMATCH          # the expiry sent is not the card's expiry
+        - CVV_MISMATCH             # the CVV sent does not match cvv_hmac
+        - VIRTUAL_EXPIRED          # virtual card past valid_until
+        - VIRTUAL_ALREADY_USED     # single-use virtual card already used
+        - VIRTUAL_AMOUNT_EXCEEDED  # amountMinor > virtual_cards.max_amount_cents
+        - VIRTUAL_WRONG_MERCHANT   # virtual card locked to another merchant
