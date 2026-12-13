@@ -29,7 +29,7 @@
     "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
     "utc": { "type": "string", "format": "date-time", "pattern": "Z$" },
     "status": {
-      "enum": ["EN_ATTENTE", "AUTORISEE", "REFUSEE", "ANNULEE", "CAPTUREE"],
+      "enum": ["EN_ATTENTE", "OTP_REQUIRED", "AUTORISEE", "REFUSEE", "ANNULEE", "CAPTUREE"],
       "description": "Same values as common.yaml TransactionStatus, without REMBOURSEE (see rule 4)."
     },
     "refusalCode": {
