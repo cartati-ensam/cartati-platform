@@ -33,7 +33,7 @@
       "description": "Same values as common.yaml TransactionStatus, without REMBOURSEE (see rule 4)."
     },
     "refusalCode": {
-      "enum": ["SOLDE_INSUFFISANT", "CARTE_BLOQUEE", "CARTE_EXPIREE", "PLAFOND_DEPASSE", "OTP_INVALIDE", "SUSPICION_FRAUDE", "BANQUE_INDISPONIBLE"],
+      "enum": ["SOLDE_INSUFFISANT", "CARTE_BLOQUEE", "CARTE_EXPIREE", "PLAFOND_DEPASSE", "OTP_INVALIDE", "SUSPICION_FRAUDE", "BANQUE_INDISPONIBLE", "CARTE_INCONNUE", "CVV_INVALIDE"],
       "description": "Same values as common.yaml RefusalCode. Keep both lists in sync."
     },
     "maskedPan": {

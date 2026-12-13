@@ -52,24 +52,25 @@
 #
 #  FROM result TO THE REFUSAL CODE SENT TO THE SWITCH (decided by issuer-auth)
 #    OK                        → continue (OTP, limits, balance)
-#    UNKNOWN_CARD              → CARTE_BLOQUEE   (CARTE_INCONNUE if added to common.yaml)
+#    UNKNOWN_CARD              → CARTE_INCONNUE
 #    BLOCKED, OPPOSED, CLOSED  → CARTE_BLOQUEE
 #    EXPIRED, EXPIRY_MISMATCH  → CARTE_EXPIREE
-#    CVV_MISMATCH              → CARTE_BLOQUEE   (CVV_INVALIDE if added to common.yaml)
+#    CVV_MISMATCH              → CVV_INVALIDE
 #    VIRTUAL_EXPIRED           → CARTE_EXPIREE
 #    VIRTUAL_ALREADY_USED      → CARTE_EXPIREE
 #    VIRTUAL_AMOUNT_EXCEEDED   → PLAFOND_DEPASSE
 #    VIRTUAL_WRONG_MERCHANT    → CARTE_BLOQUEE
-#    timeout / 5xx             → BANQUE_INDISPONIBLE (to confirm at the workshop)
+#    timeout / 5xx             → BANQUE_INDISPONIBLE (200 + REFUSEE, answered at once by issuer-auth)
 #
 #  STATUS: DRAFT v0.1.0 (CFL-39). Becomes official when tagged with the other
 #  contracts (contracts-v1.0). Only Team C must approve it (P5 + P6).
 #
-#  OPEN QUESTIONS (contracts workshop):
-#    - Add CARTE_INCONNUE and CVV_INVALIDE to common.yaml RefusalCode?
-#      (common.yaml already has this TODO.) Until then, the mapping above.
-#    - Which refusal code when card-service is down: BANQUE_INDISPONIBLE is
-#      "decided by the switch" today.
+#  DECISIONS (with P6):
+#    - CARTE_INCONNUE and CVV_INVALIDE are added to common.yaml RefusalCode,
+#      so an unknown card and a wrong CVV each get their own, true reason.
+#    - card-service down (no answer in 500 ms, 5xx): issuer-auth answers the
+#      switch at once with 200 + REFUSEE + BANQUE_INDISPONIBLE. The check runs
+#      before any debit, so no money has moved and the switch has nothing to reverse.
 # =============================================================================
 
 openapi: 3.0.3
