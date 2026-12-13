@@ -1,0 +1,52 @@
+name: cartati-common
+
+# Build + tests on every PR touching the library or the common contract.
+# Publication to GitHub Packages ONLY when a tag cartati-common-vX.Y.Z is pushed
+# (the version is fixed: GitHub Packages refuses to overwrite an existing version).
+on:
+  pull_request:
+    paths: ["libs/cartati-common/**", "contracts/common/**", ".github/workflows/cartati-common.yml"]
+  push:
+    branches: [main]
+    paths: ["libs/cartati-common/**", "contracts/common/**", ".github/workflows/cartati-common.yml"]
+    tags: ["cartati-common-v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build and test (includes the check against contracts/common/common.yaml)
+        run: ./mvnw -B -f libs/cartati-common/pom.xml verify
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/cartati-common-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          server-id: github          # = <distributionManagement><repository><id> in the pom
+      - name: Tag must match the pom version
+        run: |
+          POM_VERSION=$(./mvnw -q -f libs/cartati-common/pom.xml help:evaluate -Dexpression=project.version -DforceStdout)
+          TAG_VERSION="${GITHUB_REF_NAME#cartati-common-v}"
+          echo "pom=$POM_VERSION tag=$TAG_VERSION"
+          test "$POM_VERSION" = "$TAG_VERSION"
+      - name: Publish to GitHub Packages
+        run: ./mvnw -B -f libs/cartati-common/pom.xml deploy -DskipTests
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
