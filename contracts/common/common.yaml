@@ -38,6 +38,15 @@ components:
       format: uuid          # e.g. 3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c
       description: Created by Team A, unchanged end to end.
 
+    # ── The id of ONE refund, end to end ────────────────────────────────────
+    #  Created by merchant-service (Team A) when a merchant refunds a captured
+    #  payment (total or partial), then copied UNCHANGED by switch, issuer,
+    #  clearing and reconciliation.
+    RefundId:
+      type: string
+      format: uuid
+      description: Created by merchant-service (Team A), unchanged end to end.
+
     # ── Money ──────────────────────────────────────────────────────────────
     #  Always an INTEGER number of cents ("minor units"):
     #      12.50 MAD  →  1250
