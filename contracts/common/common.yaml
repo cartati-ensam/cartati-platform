@@ -56,27 +56,36 @@ components:
       pattern: '^[A-Z]{3}$'
       example: MAD          # Moroccan dirham
 
-    # ── The life of a payment ──────────────────────────────────────────────
-    #  EN_ATTENTE  = waiting: sent, no final answer yet (e.g. after a timeout).
-    #                NEVER treated as accepted.
-    #  AUTORISEE   = approved by the issuer, money held on the account.
-    #  REFUSEE     = refused (see refusalCode). Final.
-    #  ANNULEE     = cancelled / reversed before capture. Final.
-    #  CAPTUREE    = the merchant really collects the money (goes in the
-    #                evening clearing file).
-    #  REMBOURSEE  = refunded to the customer (total or partial).
+      # ── The life of a payment ──────────────────────────────────────────────
+    #  Full reference (diagram, who triggers each transition, refusal labels):
+    #      docs/reference/statuts-et-codes-de-refus.md   (CFL-28)
+    #
+    #  EN_ATTENTE   = waiting: sent, no final answer yet (e.g. after a timeout).
+    #                 NEVER treated as accepted.
+    #  OTP_REQUIRED = the issuer asks for the cardholder's one-time code.
+    #                 Nothing debited yet. The acquirer resubmits the SAME
+    #                 transactionId with the otp. NEVER treated as accepted.
+    #  AUTORISEE    = approved by the issuer, money held on the account.
+    #  REFUSEE      = refused (see refusalCode). Final.
+    #  ANNULEE      = cancelled / reversed before capture. Final.
+    #  CAPTUREE     = the merchant really collects the money (goes in the
+    #                 evening clearing file).
+    #  REMBOURSEE   = fully refunded to the customer. Final.
     #
     #  Any transition not listed below must be refused by the code.
-    #  TODO (workshop): add OTP_REQUIRED (waiting for the cardholder's code).
     TransactionStatus:
       type: string
-      enum: [EN_ATTENTE, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
+      enum: [EN_ATTENTE, OTP_REQUIRED, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
       description: |
         Allowed transitions:
-          EN_ATTENTE -> AUTORISEE | REFUSEE | ANNULEE
-          AUTORISEE  -> CAPTUREE | ANNULEE
-          CAPTUREE   -> REMBOURSEE (total or partial)
-        REFUSEE, ANNULEE, REMBOURSEE (total) are final.
+          (creation)   -> EN_ATTENTE
+          EN_ATTENTE   -> OTP_REQUIRED | AUTORISEE | REFUSEE | ANNULEE
+          OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE
+          AUTORISEE    -> CAPTUREE | ANNULEE
+          CAPTUREE     -> REMBOURSEE (when refunded amount = captured amount)
+        A partial refund keeps CAPTUREE (the refunded amount grows).
+        REFUSEE, ANNULEE, REMBOURSEE are final.
+
 
     # ── Why a payment was refused (only when status = REFUSEE) ────────────
     #  Stable codes: the frontends translate them into messages for the user.
