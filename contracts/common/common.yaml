@@ -90,7 +90,8 @@ components:
         - OTP_INVALIDE           # wrong or expired one-time code (issuer)
         - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
         - BANQUE_INDISPONIBLE    # issuer did not answer in time (decided by the switch)
-        # TODO (workshop): CVV_INVALIDE? CARTE_INCONNUE? Decide together.
+        - CARTE_INCONNUE         # no card with this number (issuer, from card-service)
+        - CVV_INVALIDE           # the CVV does not match the card (issuer, from card-service)
 
     # ── Card number safe to show and to store ──────────────────────────────
     #  First 6 digits (BIN: identifies the bank) + stars + last 4 digits.
