@@ -11,7 +11,9 @@
 #  It has no endpoints (paths: {}): it is a library, not an API.
 #
 #  The same values must exist in Java in the cartati-common library (P7):
-#  enums TransactionStatus and RefusalCode, the Money class, PAN masking.
+#  enums TransactionStatus, RefusalCode and ErrorCode, the Money class,
+#  PAN masking (PanMasking), the Problem record, the transactionId MDC.
+#  ContractAlignmentTest fails if the Java values and this file differ.
 #
 #  Changing something here impacts ALL teams → all three must approve.
 # =============================================================================
@@ -20,11 +22,24 @@ openapi: 3.0.3
 
 info:
   title: CARTATI common components
-  version: 0.1.0
+  version: 0.2.0
 
 paths: {}          # no endpoints on purpose
 
 components:
+  parameters:
+
+    # ── Optional header carrying the transactionId ─────────────────────────
+    #  A caller MAY send it on any request about a payment; the callee then
+    #  has the id in its logs (MDC) from the first line, before reading the
+    #  body. Never required: the id in the path or the body stays the truth.
+    #  Java: cartati-common TransactionIdMdcFilter reads it.
+    TransactionIdHeader:
+      name: X-Transaction-Id
+      in: header
+      required: false
+      schema: { $ref: '#/components/schemas/TransactionId' }
+
   schemas:
 
     # ── The id of ONE payment, end to end ──────────────────────────────────
@@ -114,7 +129,9 @@ components:
     # ── Card number safe to show and to store ──────────────────────────────
     #  First 6 digits (BIN: identifies the bank) + stars + last 4 digits.
     #  This is the only form of the card number allowed outside card_db and
-    #  token_db, in responses, screens and databases.
+    #  token_db, in responses, screens, databases and logs.
+    #  Java: PanMasking.mask(pan). At least 6 stars, even for a 13-15 digit
+    #  PAN, so the result always matches this pattern.
     MaskedPan:
       type: string
       pattern: '^[0-9]{6}\*{6,9}[0-9]{4}$'
@@ -123,21 +140,53 @@ components:
     # ── The standard error body (RFC 7807 "problem details") ───────────────
     #  Every error (4xx / 5xx) of every service has this shape, with
     #  Content-Type: application/problem+json. Example:
-    #    { "type": "https://cartati/errors/validation",
-    #      "title": "Invalid request", "status": 400,
+    #    { "type": "https://cartati/errors/validation-error",
+    #      "title": "Requête invalide", "status": 400,
     #      "detail": "amountMinor must be >= 1",
     #      "code": "VALIDATION_ERROR",
     #      "transactionId": "3f2b8c1e-..." }
     #  "code" is what programs test; "title"/"detail" are for humans.
-    #  Never put a PAN, CVV or OTP in "detail".
+    #  "type" = https://cartati/errors/ + the code in lower-kebab-case.
+    #  Never put a PAN, CVV or OTP in "detail" (Java: Problem masks it anyway).
+    #  NOT a refusal: a refused payment is a 200 with status REFUSEE and a
+    #  refusalCode. A Problem means the request could not be processed.
+    #  Java: cartati-common Problem + ErrorCode.
     Problem:
       type: object
       description: RFC 7807 problem details
       required: [type, title, status, code]
       properties:
-        type: { type: string, format: uri }        # URL identifying the kind of error
+        type: { type: string, format: uri }        # https://cartati/errors/validation-error
         title: { type: string }                    # short human summary
-        status: { type: integer }                  # same as the HTTP status (400, 404, 409 ...)
+        status: { type: integer, minimum: 400, maximum: 599 }   # same as the HTTP status
         detail: { type: string }                   # human explanation of THIS occurrence
-        code: { type: string, description: Stable machine-readable error code }
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          description: |
+            Stable machine-readable error code: one of ErrorCode below, or a
+            code specific to one service (e.g. ACCOUNT_BLOCKED in user-service).
         transactionId: { $ref: '#/components/schemas/TransactionId' }   # when the error concerns a payment
+      example:
+        type: https://cartati/errors/idempotency-conflict
+        title: Identifiant déjà utilisé avec d'autres données
+        status: 409
+        detail: transactionId already received with another amount
+        code: IDEMPOTENCY_CONFLICT
+        transactionId: 3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c
+
+    # ── Error codes common to all services (Problem.code) ──────────────────
+    #  HTTP status of each one, fixed for everybody:
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR            # 400 missing / invalid field (amountMinor < 1, bad currency...)
+        - MALFORMED_REQUEST           # 400 unreadable body (not JSON, wrong type, unknown enum value)
+        - UNAUTHENTICATED             # 401 no valid JWT
+        - FORBIDDEN                   # 403 authenticated but not allowed
+        - NOT_FOUND                   # 404 unknown resource (e.g. GET of an unknown transactionId)
+        - IDEMPOTENCY_CONFLICT        # 409 same transactionId / refundId, DIFFERENT data
+        - INVALID_STATUS_TRANSITION   # 409 transition not allowed (see TransactionStatus)
+        - SERVICE_UNAVAILABLE         # 503 a called service is down or answered an error
+        - UPSTREAM_TIMEOUT            # 504 a called service did not answer in time
+        - INTERNAL_ERROR              # 500 unexpected; never show the exception message
