@@ -6,6 +6,7 @@ Nobody writes code for an inter-team endpoint until its contract is merged here 
 |---|---|
 | `acquirer-switch.yaml` | switch-service (B) ← acquirer-service (A) |
 | `switch-issuer.yaml` | issuer-auth-service (C) ← switch-service (B) |
+| `issuer-card.yaml` | card-service (C) ← issuer-auth-service (C): internal live card check, not exposed by the gateway |
 | `clearing-file.schema.json` | clearing-service (B) → reconciliation-service (C) |
 | `events/` | message schemas on RabbitMQ |
 | `common/` | statuses, refusal codes, money, error format — referenced by all |
