@@ -65,17 +65,21 @@ components:
       pattern: '^[A-Z]{3}$'
       example: MAD          # Moroccan dirham
 
-    # ── The life of a payment ──────────────────────────────────────────────
-    #  EN_ATTENTE  = waiting: sent, no final answer yet (e.g. after a timeout).
-    #                NEVER treated as accepted.
-    #  OTP_REQUIRED = waiting for the cardholder's 6-digit OTP (resubmitted
-    #                 with the same transactionId).
+      # ── The life of a payment ──────────────────────────────────────────────
+    #  Full reference (diagram, who triggers each transition, refusal labels):
+    #      docs/reference/statuts-et-codes-de-refus.md   (CFL-28)
+    #
+    #  EN_ATTENTE   = waiting: sent, no final answer yet (e.g. after a timeout).
+    #                 NEVER treated as accepted.
+    #  OTP_REQUIRED = the issuer asks for the cardholder's one-time code.
+    #                 Nothing debited yet. The acquirer resubmits the SAME
+    #                 transactionId with the otp. NEVER treated as accepted.
     #  AUTORISEE    = approved by the issuer, money held on the account.
     #  REFUSEE      = refused (see refusalCode). Final.
     #  ANNULEE      = cancelled / reversed before capture. Final.
     #  CAPTUREE     = the merchant really collects the money (goes in the
     #                 evening clearing file).
-    #  REMBOURSEE   = refunded to the customer (total or partial).
+    #  REMBOURSEE   = fully refunded to the customer. Final.
     #
     #  Any transition not listed below must be refused by the code.
     TransactionStatus:
@@ -83,11 +87,14 @@ components:
       enum: [EN_ATTENTE, OTP_REQUIRED, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
       description: |
         Allowed transitions:
+          (creation)   -> EN_ATTENTE
           EN_ATTENTE   -> OTP_REQUIRED | AUTORISEE | REFUSEE | ANNULEE
           OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE
           AUTORISEE    -> CAPTUREE | ANNULEE
-          CAPTUREE     -> REMBOURSEE (total or partial)
-        REFUSEE, ANNULEE, REMBOURSEE (total) are final.
+          CAPTUREE     -> REMBOURSEE (when refunded amount = captured amount)
+        A partial refund keeps CAPTUREE (the refunded amount grows).
+        REFUSEE, ANNULEE, REMBOURSEE are final.
+
 
     # ── Why a payment was refused (only when status = REFUSEE) ────────────
     #  Stable codes: the frontends translate them into messages for the user.
@@ -101,8 +108,8 @@ components:
         - OTP_INVALIDE           # wrong or expired one-time code (issuer)
         - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
         - BANQUE_INDISPONIBLE    # issuer did not answer in time (decided by the switch)
-        - CVV_INVALIDE           # wrong CVV (card-service)
-        - CARTE_INCONNUE         # unknown card / BIN route not found (switch or card-service)
+        - CARTE_INCONNUE         # no card with this number (issuer, from card-service)
+        - CVV_INVALIDE           # the CVV does not match the card (issuer, from card-service)
 
     # ── Card number safe to show and to store ──────────────────────────────
     #  First 6 digits (BIN: identifies the bank) + stars + last 4 digits.
