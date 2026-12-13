@@ -29,8 +29,9 @@ Changing one is a ticket for the project manager (DevOps lead), applied to all r
 - Every table keyed by a payment has a `UNIQUE (transaction_id)`.
 - Balance updates: one local transaction, protected by `@Version` or `SELECT … FOR UPDATE`.
 - `@Transactional` on public methods called from another bean — no self-invocation, no private methods.
-- Put `transactionId` in the MDC at the entry of each request; it appears in every log line.
-- Never log PAN, CVV, OTP or request bodies containing them.
+- Put `transactionId` in the MDC at the entry of each request; it appears in every log line (`cartati-common`: `TransactionIdMdcFilter`, `TransactionMdc`).
+- Never log PAN, CVV, OTP or request bodies containing them. Safety net: include `com/cartati/common/logging/console-appender.xml` in `logback-spring.xml` (masks them anyway).
+- Errors: `Problem` + `ErrorCode` of `cartati-common` (RFC 7807, `application/problem+json`).
 - `pan_hash` = HMAC-SHA256 of the PAN with a secret key (never a plain SHA-256: a PAN is guessable by brute force). Full PAN encrypted only in `card_db` and `token_db`.
 - Dates: `Instant` / UTC everywhere.
 - Schema changes only through Flyway; `ddl-auto: validate`.

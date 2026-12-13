@@ -3,6 +3,8 @@
   cartati-common: the ONLY shared Java code of CARTATI (cahier §2.4).
   Standalone on purpose: no parent, no Spring, no runtime dependency,
   so any team can use it without inheriting anything.
+  SLF4J, Logback and the Servlet API are "provided": the logging classes use
+  the versions already in every Spring Boot service, nothing is pulled in.
   Published to GitHub Packages at a FIXED version. A change = new version + tag.
 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -12,22 +14,52 @@
 
     <groupId>com.cartati</groupId>
     <artifactId>cartati-common</artifactId>
-    <version>1.0.0</version>
+    <version>1.1.0</version>
     <packaging>jar</packaging>
     <name>CARTATI — common library</name>
-    <description>Money, transaction statuses, refusal codes, ISO 8601 UTC dates.</description>
+    <description>Money, transaction statuses, refusal codes, ISO 8601 UTC dates, PAN masking, safe logs, transactionId MDC, error format.</description>
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <junit.version>5.10.5</junit.version>
+        <assertj.version>3.25.3</assertj.version>
+        <!-- Same versions as Spring Boot 3.3.5 (docs/conventions.md) -->
+        <slf4j.version>2.0.16</slf4j.version>
+        <logback.version>1.5.11</logback.version>
+        <jakarta-servlet.version>6.0.0</jakarta-servlet.version>
     </properties>
 
     <dependencies>
+        <!-- provided = compile against it, the service brings it at runtime -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${slf4j.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>ch.qos.logback</groupId>
+            <artifactId>logback-classic</artifactId>
+            <version>${logback.version}</version>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <version>${jakarta-servlet.version}</version>
+            <scope>provided</scope>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
             <version>${junit.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.assertj</groupId>
+            <artifactId>assertj-core</artifactId>
+            <version>${assertj.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
