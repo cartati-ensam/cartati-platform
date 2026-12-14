@@ -110,7 +110,6 @@ components:
         A partial refund keeps CAPTUREE (the refunded amount grows).
         REFUSEE, ANNULEE, REMBOURSEE are final.
 
-
     # ── Why a payment was refused (only when status = REFUSEE) ────────────
     #  Stable codes: the frontends translate them into messages for the user.
     RefusalCode:
@@ -122,7 +121,7 @@ components:
         - PLAFOND_DEPASSE        # daily or monthly limit reached (issuer)
         - OTP_INVALIDE           # wrong or expired one-time code (issuer)
         - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
-        - BANQUE_INDISPONIBLE    # issuer did not answer in time (decided by the switch)
+        - BANQUE_INDISPONIBLE    # card-service failure at issuer, or issuer timeout at switch
         - CARTE_INCONNUE         # no card with this number (issuer, from card-service)
         - CVV_INVALIDE           # the CVV does not match the card (issuer, from card-service)
 

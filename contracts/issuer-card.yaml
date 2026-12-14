@@ -21,7 +21,7 @@
 #    card-service answers with ids and a result, never with secrets.
 #
 #  WHERE IT SITS IN THE PAYMENT
-#    switch ──POST /api/v1/authorizations──▶ issuer-auth
+#    switch ──POST /api/issuer/authorizations──▶ issuer-auth
 #                                             │ 1. this call (card check)
 #                                             │ 2. OTP if needed
 #                                             │ 3. limits + balance + debit, ONE locked transaction

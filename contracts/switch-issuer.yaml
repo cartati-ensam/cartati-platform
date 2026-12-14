@@ -21,6 +21,8 @@
 #    The issuer MUST answer in under 2 s. The switch waits at most 3 s;
 #    after that it considers the call failed and sends a REVERSAL, so that
 #    a debit made "too late" is cancelled. Only the switch decides reversals.
+#    The public Team A → Switch API uses /api/switch/* (CFL-24). The v2.1
+#    database design uses /api/issuer/* for this internal Switch → Issuer API.
 #
 #  THE BIG TRAPS ON THIS API (penalized at the defense)
 #    - Double debit: the same transactionId received twice must debit once
@@ -30,16 +32,10 @@
 #    - Never log the PAN, CVV or OTP.
 #
 #  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
-#
-#  TODO (contracts workshop), not done yet:
-#    - Paths: the work-split PDF uses /api/issuer/authorizations,
-#      /api/issuer/reversals, /api/issuer/refunds, /api/issuer/otp/...
-#    - OTP_REQUIRED status + resubmit with the same transactionId.
-#    - POST refunds (credit the account; idempotent on refundId, since one
-#      payment can have several partial refunds).
-#    - "Bank unavailable" is decided by the SWITCH (timeout), so the issuer
-#      itself never needs to return 503 → remove it here.
-#    - 409 when a known transactionId comes back with different data.
+#  This file is the CFL-25 proposal and still needs Team B + Team C approval.
+#  The issuer also publishes card.operation.recorded through its outbox after
+#  each decision/ledger movement; that event is defined separately under
+#  contracts/events and is not an HTTP response.
 # =============================================================================
 
 openapi: 3.0.3
@@ -49,8 +45,43 @@ info:
   version: 0.1.0
   description: |
     Provider: issuer-auth-service (Team C). Consumer: switch-service (Team B).
-    DRAFT — to be completed and approved by the three teams in Sprint 0.
-    Timeout budget: switch waits 3s (issuer must answer < 2s), then sends a reversal.
+    DRAFT — CFL-25 proposal, to be approved by Team B and Team C in Sprint 0.
+    The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
+    after that it decides BANQUE_INDISPONIBLE and sends a reversal. The issuer
+    does not expose bank-unavailable as an HTTP 503 on this contract. If the
+    issuer's internal card-service is unavailable during the 500 ms live check,
+    issuer-auth-service answers immediately with 200 + REFUSEE +
+    BANQUE_INDISPONIBLE; no debit has occurred and the switch does not reverse.
+    For every authorization, issuer-auth-service checks card status, expiry and
+    CVV synchronously through card-service (target: under 500 ms); card_snapshots
+    contains limits/prepaid data only. After a decision or ledger movement, the
+    issuer publishes card.operation.recorded via its transactional outbox.
+
+    The switch calls fraud-service (POST /api/fraud/evaluate) and, for wallet
+    flows, token-service (POST /api/tokens/resolve) before this API. The
+    approved P4 budgets are 300 ms for fraud and 500 ms for token resolution.
+    The switch reserves 200 ms for routing, journaling and network overhead.
+    The 3-second end-to-end budget therefore covers fraud + issuer + switch
+    overhead for a classic card payment (2.5 s), and fraud + token + issuer +
+    switch overhead for a wallet payment (3 s). This calculation assumes the
+    calls are sequential and no retry is started inside the same authorization
+    budget.
+
+x-issuer-response-budget-ms: 2000
+x-switch-timeout-ms: 3000
+x-card-check-response-budget-ms: 500
+x-switch-overhead-budget-ms: 200
+x-downstream-dependencies:
+  fraud-service:
+    operation: POST /api/fraud/evaluate
+    owner: Team B / P4
+    parent-budget-ms: 3000
+    per-call-budget-ms: 300
+  token-service:
+    operation: POST /api/tokens/resolve
+    owner: Team B / P4
+    parent-budget-ms: 3000
+    per-call-budget-ms: 500
 
 servers:
   - url: http://localhost:8087   # issuer-auth-service port when run locally
@@ -60,28 +91,41 @@ paths:
   # ── 1. Authorize: the issuer's decision ────────────────────────────────────
   #  "Does this card have the right to pay this amount?" → debit or refuse.
   #  IDEMPOTENT on transactionId: a duplicate never debits twice.
-  /api/v1/authorizations:
+  /api/issuer/authorizations:
     post:
       operationId: authorize
-      summary: Request an authorization. Idempotent on transactionId.
+      summary: Request an authorization or resubmit an OTP. Idempotent on transactionId.
+      description: |
+        A duplicate with the same transactionId and the same business data returns
+        the stored response and never debits twice. If the stored status is
+        OTP_REQUIRED, the same transactionId may be resubmitted with otp to finish
+        the challenge. The issuer must reject a known transactionId whose business
+        data differs from the first request with 409 Conflict. Before the balance
+        and limit check, issuer-auth-service asks card-service live for card status,
+        expiry and CVV; a blocked, expired, unknown or CVV-invalid card is refused.
+        The balance debit and its ledger entry are one local locked transaction.
+        The ledger operationId for an authorization is transactionId.
+      x-timeout-ms: 3000
+      x-issuer-response-budget-ms: 2000
+      x-card-check-response-budget-ms: 500
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/AuthorizationRequest' }
       responses:
-        '200':                         # a decision: AUTORISEE, or REFUSEE with a refusalCode
-          description: Decision (approved or refused). Same response for a duplicate request.
+        '200':
+          description: Decision (OTP_REQUIRED, approved or refused). Same response for an identical duplicate request.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthorizationResponse' }
-        '400':                         # malformed request (missing field, wrong format)
+        '400':
           description: Invalid request
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
-        '503':                         # TODO (workshop): remove, see the header
-          description: Downstream bank unavailable (refusal code BANQUE_INDISPONIBLE)
+        '409':
+          description: Known transactionId with different business data
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
@@ -91,10 +135,21 @@ paths:
   #  The issuer cancels the debit/hold (ledger entry REVERSAL).
   #  IDEMPOTENT: a second reversal changes nothing. A reversal for an unknown
   #  transactionId is stored, so a late authorization with that id is refused.
-  /api/v1/authorizations/{transactionId}/reversal:
+  #  The database diagram abbreviates this as /api/issuer/reversals; the
+  #  nested form keeps the transactionId explicit and matches CFL-24 and the
+  #  documented payment flow.
+  /api/issuer/authorizations/{transactionId}/reversal:
     post:
       operationId: reverse
       summary: Cancel an authorization (timeout or merchant cancel). Idempotent.
+      description: |
+        The switch sends this after its 3-second timeout or when the merchant
+        cancels before capture. A reversal may arrive before the authorization;
+        the issuer must remember it and refuse a later authorization with the
+        same transactionId. Repeating a reversal is safe. The ledger
+        operationId for a reversal is the transactionId.
+      x-timeout-ms: 3000
+      x-issuer-response-budget-ms: 2000
       parameters:
         - name: transactionId
           in: path
@@ -106,14 +161,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthorizationResponse' }
+        '400':
+          description: Invalid transactionId
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
 
   # ── 3. Status: what did the issuer decide? ─────────────────────────────────
   #  Lets the switch check the real outcome after a timeout ("did the debit
   #  actually happen?"). Read-only.
-  /api/v1/authorizations/{transactionId}:
+  /api/issuer/authorizations/{transactionId}:
     get:
       operationId: getAuthorization
       summary: Final status of a transaction (used after a timeout).
+      description: |
+        Read-only. It never changes the authorization or account balance. The
+        switch may use it after a timeout while the payment remains pending;
+        an absent transaction is returned as 404.
+      x-timeout-ms: 3000
       parameters:
         - name: transactionId
           in: path
@@ -127,6 +192,52 @@ paths:
               schema: { $ref: '#/components/schemas/AuthorizationResponse' }
         '404':                         # the issuer never received this transactionId
           description: Unknown transaction
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 4. Refund: credit the account ─────────────────────────────────────────
+  #  The merchant creates refundId. A payment can have several partial refunds,
+  #  therefore refundId, not transactionId, is the idempotency key.
+  /api/issuer/refunds:
+    post:
+      operationId: refund
+      summary: Credit an account for a full or partial refund. Idempotent on refundId.
+      description: |
+        Only merchant-service starts a refund: it creates refundId and verifies that
+        the total refunded amount does not exceed the captured amount. The switch
+        forwards refundId unchanged. The issuer credits the account and records a
+        REFUND ledger entry whose operationId is refundId. Repeating the same
+        refundId returns the stored response without a second credit. Reusing a
+        refundId with different transaction or amount data returns 409.
+      x-timeout-ms: 3000
+      x-issuer-response-budget-ms: 2000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundRequest' }
+      responses:
+        '200':
+          description: Refund credited or already credited
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown transaction
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: Known refundId with different business data
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
 
 components:
   schemas:
@@ -170,7 +281,53 @@ components:
       properties:
         transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
         status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
-        refusalCode: { $ref: './common/common.yaml#/components/schemas/RefusalCode' }   # SOLDE_INSUFFISANT, CARTE_BLOQUEE, ...
-        authorizationCode: { type: string }        # generated by the issuer when AUTORISEE
-        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        refusalCode:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/RefusalCode'
+          description: |
+            Required when status is REFUSEE; absent for AUTORISEE and OTP_REQUIRED.
+            BANQUE_INDISPONIBLE may be returned by issuer-auth-service when its
+            500 ms card-service check fails, or produced by the switch when the
+            issuer does not answer within 3 seconds.
+        authorizationCode:
+          type: string
+          description: Generated by the issuer when status is AUTORISEE.
+        maskedPan:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/MaskedPan'
+          description: Safe masked PAN; never return the full PAN.
+        respondedAt: { type: string, format: date-time }
+
+    RefundRequest:
+      type: object
+      description: |
+        Full or partial refund. The amount must not exceed the captured amount
+        still available for refund. refundId is created by merchant-service and
+        remains unchanged through switch, issuer, clearing and reconciliation.
+      required: [refundId, transactionId, amountMinor, currency, requestedAt]
+      properties:
+        refundId: { $ref: './common/common.yaml#/components/schemas/RefundId' }
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        reason:
+          type: string
+          maxLength: 255
+          description: Optional merchant reason forwarded from the CFL-24 refund request.
+        requestedAt: { type: string, format: date-time }
+
+    RefundResponse:
+      type: object
+      required: [refundId, transactionId, status, amountMinor, respondedAt]
+      properties:
+        refundId: { $ref: './common/common.yaml#/components/schemas/RefundId' }
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        status:
+          type: string
+          enum: [REMBOURSEE, REFUSEE]
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        refusalCode:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/RefusalCode'
+          description: Present only when status is REFUSEE.
         respondedAt: { type: string, format: date-time }
