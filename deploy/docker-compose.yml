@@ -11,8 +11,24 @@ include:
   - docker-compose.infra.yml
 
 services:
+  # Restarts any CARTATI container that is "unhealthy" (running but its healthcheck fails, e.g. a frozen
+  # service). Docker's own restart policy only restarts a container that EXITS. It only watches the
+  # containers labelled autoheal=true, never the other projects on the machine.
+  # It reads the Docker socket: run it only on the integration machine, as here.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal   # only containers with the label autoheal=true
+      AUTOHEAL_INTERVAL: 10                # check every 10 s
+      AUTOHEAL_START_PERIOD: 120           # leave 2 min to every container at startup
+      AUTOHEAL_DEFAULT_STOP_TIMEOUT: 20    # graceful stop before the restart
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
   discovery-service:
     image: ghcr.io/${GHCR_OWNER}/discovery-service:${TAG_DISCOVERY:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["8761:8761"]
     environment:
       SPRING_PROFILES_ACTIVE: default
@@ -26,6 +42,7 @@ services:
 
   gateway-service:
     image: ghcr.io/${GHCR_OWNER}/gateway-service:${TAG_GATEWAY:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["8080:8080"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -43,6 +60,7 @@ services:
 
   user-service:
     image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8081:8081"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -66,6 +84,7 @@ services:
 
   acquirer-service:
     image: ghcr.io/${GHCR_OWNER}/acquirer-service:${TAG_ACQUIRER:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8082:8082"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -90,6 +109,7 @@ services:
 
   merchant-service:
     image: ghcr.io/${GHCR_OWNER}/merchant-service:${TAG_MERCHANT:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8083:8083"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -114,6 +134,7 @@ services:
 
   switch-service:
     image: ghcr.io/${GHCR_OWNER}/switch-service:${TAG_SWITCH:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8084:8084"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -138,6 +159,7 @@ services:
 
   clearing-service:
     image: ghcr.io/${GHCR_OWNER}/clearing-service:${TAG_CLEARING:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8085:8085"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -162,6 +184,7 @@ services:
 
   token-service:   # wallet tokenization: bonus, Sprint 3. Started only with --profile wallet
     image: ghcr.io/${GHCR_OWNER}/token-service:${TAG_TOKEN:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     profiles: [wallet]
     ports: ["127.0.0.1:8086:8086"]
     environment:
@@ -183,6 +206,7 @@ services:
 
   fraud-service:
     image: ghcr.io/${GHCR_OWNER}/fraud-service:${TAG_FRAUD:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8089:8089"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -203,6 +227,7 @@ services:
 
   issuer-auth-service:
     image: ghcr.io/${GHCR_OWNER}/issuer-auth-service:${TAG_ISSUER_AUTH:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8087:8087"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -227,6 +252,7 @@ services:
 
   card-service:
     image: ghcr.io/${GHCR_OWNER}/card-service:${TAG_CARD:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8090:8090"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
@@ -253,6 +279,7 @@ services:
 
   reconciliation-service:
     image: ghcr.io/${GHCR_OWNER}/reconciliation-service:${TAG_RECONCILIATION:-latest}
+    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8088:8088"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
