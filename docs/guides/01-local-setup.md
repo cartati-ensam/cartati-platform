@@ -55,6 +55,7 @@ cartati-platform/
 │   ├── user-service/       (8081)   ← users, login by phone, roles. Example of a well-layered service
 │   └── README.md                    ← Sprint 0 tickets on the starter (2 of them graded)
 ├── deploy/                          ← how to run the system (PM)
+│   ├── README.md                    ← step by step: start, check, update, pin versions, fix problems
 │   ├── docker-compose.infra.yml     ← infra only: PostgreSQL, RabbitMQ, Zipkin, Prometheus, Grafana
 │   ├── docker-compose.yml           ← the whole system from the GHCR images (shared environment)
 │   ├── .env.example                 ← every variable/password. Copy to .env, never commit .env
