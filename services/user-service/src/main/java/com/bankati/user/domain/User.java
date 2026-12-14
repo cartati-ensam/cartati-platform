@@ -88,7 +88,8 @@ public class User {
         user.phoneNumber = phoneNumber;
         user.firstName = firstName;
         user.lastName = lastName;
-        user.email = email;
+        // Facultatif : une chaîne vide devient NULL (l'email est UNIQUE en base quand il est présent)
+        user.email = (email == null || email.isBlank()) ? null : email.trim();
         user.nationalId = nationalId;
         user.role = role;
         user.passwordHash = passwordHash;

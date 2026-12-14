@@ -1,0 +1,2 @@
+-- user-service: baseline migration (empty). The schema starts in V2__init_users_schema.sql.
+-- Add V3__, V4__ ... for every change: never edit a migration once merged.

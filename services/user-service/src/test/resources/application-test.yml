@@ -1,11 +1,10 @@
 spring:
   datasource:
-    url: jdbc:h2:mem:users;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
-    username: sa
-    password: ""
-  jpa:
-    hibernate:
-      ddl-auto: create-drop
+    # Vrai PostgreSQL 16 lancé par Testcontainers (Docker requis) : les migrations Flyway
+    # s'appliquent comme en production et Hibernate valide le schéma (ddl-auto: validate).
+    url: jdbc:tc:postgresql:16-alpine:///users_db
+    username: test
+    password: test
 
 eureka:
   client:

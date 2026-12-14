@@ -16,5 +16,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     boolean existsByNationalId(String nationalId);
 
+    /** L'email est unique sans tenir compte de la casse (index uq_users_email en base). */
+    boolean existsByEmailIgnoreCase(String email);
+
     boolean existsByRole(Role role);
 }

@@ -10,10 +10,13 @@ spring:
     username: ${DB_USERNAME:users}
     password: ${DB_PASSWORD:change-me}
   jpa:
-    # Suffisant pour le socle. À remplacer par des migrations (Flyway) quand le schéma se stabilise.
-    hibernate:
-      ddl-auto: update
     open-in-view: false
+    hibernate:
+      ddl-auto: validate          # le schéma appartient à Flyway (db/migration), jamais à Hibernate
+    properties:
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: true
 
 eureka:
   client:
