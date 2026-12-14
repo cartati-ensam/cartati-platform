@@ -58,25 +58,30 @@ info:
     issuer publishes card.operation.recorded via its transactional outbox.
 
     The switch calls fraud-service (POST /api/fraud/evaluate) and, for wallet
-    flows, token-service (POST /api/tokens/resolve) before this API. Both calls
-    consume the switch's 3-second end-to-end authorization budget. The v2.1
-    database design does not define separate per-call limits for them; those
-    limits must be agreed in the Team B/P4 contracts before contracts-v1.0.
+    flows, token-service (POST /api/tokens/resolve) before this API. The
+    approved P4 budgets are 300 ms for fraud and 500 ms for token resolution.
+    The switch reserves 200 ms for routing, journaling and network overhead.
+    The 3-second end-to-end budget therefore covers fraud + issuer + switch
+    overhead for a classic card payment (2.5 s), and fraud + token + issuer +
+    switch overhead for a wallet payment (3 s). This calculation assumes the
+    calls are sequential and no retry is started inside the same authorization
+    budget.
 
 x-issuer-response-budget-ms: 2000
 x-switch-timeout-ms: 3000
 x-card-check-response-budget-ms: 500
+x-switch-overhead-budget-ms: 200
 x-downstream-dependencies:
   fraud-service:
     operation: POST /api/fraud/evaluate
     owner: Team B / P4
     parent-budget-ms: 3000
-    per-call-budget-ms: TBD-in-switch-fraud-contract
+    per-call-budget-ms: 300
   token-service:
     operation: POST /api/tokens/resolve
     owner: Team B / P4
     parent-budget-ms: 3000
-    per-call-budget-ms: TBD-in-switch-token-contract
+    per-call-budget-ms: 500
 
 servers:
   - url: http://localhost:8087   # issuer-auth-service port when run locally
