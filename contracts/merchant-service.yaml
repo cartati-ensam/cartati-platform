@@ -1,0 +1,394 @@
+openapi: 3.0.3
+info:
+  title: CARTATI Merchant Service API
+  version: 0.1.0
+  description: |
+    Merchant and terminal management (Team A / merchant-service).
+    Used by the merchant portal and internal tooling.
+
+servers:
+  - url: http://localhost:8083
+
+tags:
+  - name: Merchants
+  - name: Terminals
+
+paths:
+  /api/merchants:
+    post:
+      tags: [Merchants]
+      summary: Create a merchant
+      operationId: createMerchant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantCreateRequest'
+      responses:
+        '201':
+          description: Merchant created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [Merchants]
+      summary: List merchants
+      operationId: listMerchants
+      responses:
+        '200':
+          description: Merchants list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MerchantResponse'
+
+  /api/merchants/{merchantId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Merchants]
+      summary: Get a merchant
+      operationId: getMerchant
+      responses:
+        '200':
+          description: Merchant found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Merchants]
+      summary: Update a merchant
+      operationId: updateMerchant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantUpdateRequest'
+      responses:
+        '200':
+          description: Merchant updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Merchants]
+      summary: Delete a merchant
+      operationId: deleteMerchant
+      responses:
+        '204':
+          description: Merchant deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/merchants/{merchantId}/terminals:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    post:
+      tags: [Terminals]
+      summary: Create a terminal attached to a merchant
+      operationId: createTerminal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalCreateRequest'
+      responses:
+        '201':
+          description: Terminal created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    get:
+      tags: [Terminals]
+      summary: List terminals for a merchant
+      operationId: listMerchantTerminals
+      responses:
+        '200':
+          description: Terminal list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TerminalResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/terminals/{terminalId}:
+    parameters:
+      - $ref: '#/components/parameters/TerminalId'
+    get:
+      tags: [Terminals]
+      summary: Get a terminal
+      operationId: getTerminal
+      responses:
+        '200':
+          description: Terminal found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Terminals]
+      summary: Update a terminal
+      operationId: updateTerminal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalUpdateRequest'
+      responses:
+        '200':
+          description: Terminal updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Terminals]
+      summary: Delete a terminal
+      operationId: deleteTerminal
+      responses:
+        '204':
+          description: Terminal deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/terminals/{terminalId}/merchant:
+    parameters:
+      - $ref: '#/components/parameters/TerminalId'
+    put:
+      tags: [Terminals]
+      summary: Re-attach a terminal to another merchant
+      operationId: attachTerminalToMerchant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalAttachRequest'
+      responses:
+        '200':
+          description: Terminal re-attached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  parameters:
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TerminalId:
+      name: terminalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    MerchantStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED]
+
+    TerminalType:
+      type: string
+      enum: [CARD, QR]
+
+    TerminalStatus:
+      type: string
+      enum: [ACTIVE, BLOCKED]
+
+    MerchantCreateRequest:
+      type: object
+      required: [name, legalId]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        legalId:
+          type: string
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+          default: ACTIVE
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Reference to users.id (user-service). No cross-DB foreign key.
+
+    MerchantUpdateRequest:
+      type: object
+      required: [name, legalId, status]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        legalId:
+          type: string
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+
+    MerchantResponse:
+      type: object
+      required: [id, name, legalId, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        legalId:
+          type: string
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    TerminalCreateRequest:
+      type: object
+      required: [label, type]
+      properties:
+        label:
+          type: string
+          maxLength: 120
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          $ref: '#/components/schemas/TerminalStatus'
+          default: ACTIVE
+
+    TerminalUpdateRequest:
+      type: object
+      required: [label, type, status]
+      properties:
+        label:
+          type: string
+          maxLength: 120
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          $ref: '#/components/schemas/TerminalStatus'
+
+    TerminalAttachRequest:
+      type: object
+      required: [merchantId]
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+
+    TerminalResponse:
+      type: object
+      required: [id, merchantId, label, type, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        label:
+          type: string
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          $ref: '#/components/schemas/TerminalStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: string
