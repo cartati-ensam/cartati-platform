@@ -18,6 +18,7 @@ paths:
     post:
       tags: [Merchants]
       summary: Create a merchant
+      description: Creates a merchant. `legalId` must be unique.
       operationId: createMerchant
       requestBody:
         required: true
@@ -42,6 +43,7 @@ paths:
     get:
       tags: [Merchants]
       summary: List merchants
+      description: Returns all merchants.
       operationId: listMerchants
       responses:
         '200':
@@ -59,6 +61,7 @@ paths:
     get:
       tags: [Merchants]
       summary: Get a merchant
+      description: Returns a merchant by id.
       operationId: getMerchant
       responses:
         '200':
@@ -72,6 +75,7 @@ paths:
     put:
       tags: [Merchants]
       summary: Update a merchant
+      description: Updates a merchant. `legalId` must remain unique.
       operationId: updateMerchant
       requestBody:
         required: true
@@ -95,6 +99,7 @@ paths:
     delete:
       tags: [Merchants]
       summary: Delete a merchant
+      description: Deletes a merchant (fails if terminals are still attached).
       operationId: deleteMerchant
       responses:
         '204':
@@ -110,6 +115,7 @@ paths:
     post:
       tags: [Terminals]
       summary: Create a terminal attached to a merchant
+      description: Creates a terminal attached to the given merchant.
       operationId: createTerminal
       requestBody:
         required: true
@@ -134,6 +140,7 @@ paths:
     get:
       tags: [Terminals]
       summary: List terminals for a merchant
+      description: Returns terminals attached to the given merchant.
       operationId: listMerchantTerminals
       responses:
         '200':
@@ -153,6 +160,7 @@ paths:
     get:
       tags: [Terminals]
       summary: Get a terminal
+      description: Returns a terminal by id.
       operationId: getTerminal
       responses:
         '200':
@@ -166,6 +174,7 @@ paths:
     put:
       tags: [Terminals]
       summary: Update a terminal
+      description: Updates terminal attributes (merchant link unchanged).
       operationId: updateTerminal
       requestBody:
         required: true
@@ -187,6 +196,7 @@ paths:
     delete:
       tags: [Terminals]
       summary: Delete a terminal
+      description: Deletes a terminal by id.
       operationId: deleteTerminal
       responses:
         '204':
@@ -200,6 +210,7 @@ paths:
     put:
       tags: [Terminals]
       summary: Re-attach a terminal to another merchant
+      description: Moves a terminal to another existing merchant.
       operationId: attachTerminalToMerchant
       requestBody:
         required: true
@@ -280,8 +291,9 @@ components:
           type: string
           maxLength: 64
         status:
-          $ref: '#/components/schemas/MerchantStatus'
-          default: ACTIVE
+          allOf:
+            - $ref: '#/components/schemas/MerchantStatus'
+          description: Defaults to ACTIVE when omitted.
         ownerUserId:
           type: string
           format: uuid
@@ -336,8 +348,9 @@ components:
         type:
           $ref: '#/components/schemas/TerminalType'
         status:
-          $ref: '#/components/schemas/TerminalStatus'
-          default: ACTIVE
+          allOf:
+            - $ref: '#/components/schemas/TerminalStatus'
+          description: Defaults to ACTIVE when omitted.
 
     TerminalUpdateRequest:
       type: object
