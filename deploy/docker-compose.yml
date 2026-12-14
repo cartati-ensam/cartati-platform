@@ -1,6 +1,10 @@
-# Whole system for the shared environment.
+# Whole system for the shared environment (the integration machine: no server, decision 2026-12-12).
 # Uses IMAGES published by each repo's CI (never build: across repos).
-# Run: docker compose --env-file .env up -d   (from deploy/)
+# Run: docker compose --env-file .env up -d   (from deploy/). How-to: deploy/README.md
+#
+# Ports: the gateway (8080) is the API entry for clients. Each business service is ALSO published on
+# 127.0.0.1 only (this machine, not the network), for Swagger and the demo until the gateway routes it
+# (CFL-60). The list of every port is in deploy/README.md.
 name: cartati
 
 include:
@@ -39,6 +43,7 @@ services:
 
   user-service:
     image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
+    ports: ["127.0.0.1:8081:8081"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -61,6 +66,7 @@ services:
 
   acquirer-service:
     image: ghcr.io/${GHCR_OWNER}/acquirer-service:${TAG_ACQUIRER:-latest}
+    ports: ["127.0.0.1:8082:8082"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -73,6 +79,7 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -83,15 +90,20 @@ services:
 
   merchant-service:
     image: ghcr.io/${GHCR_OWNER}/merchant-service:${TAG_MERCHANT:-latest}
+    ports: ["127.0.0.1:8083:8083"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
       DB_HOST: postgres
       DB_USERNAME: merchant
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -102,6 +114,7 @@ services:
 
   switch-service:
     image: ghcr.io/${GHCR_OWNER}/switch-service:${TAG_SWITCH:-latest}
+    ports: ["127.0.0.1:8084:8084"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -114,6 +127,7 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -124,6 +138,7 @@ services:
 
   clearing-service:
     image: ghcr.io/${GHCR_OWNER}/clearing-service:${TAG_CLEARING:-latest}
+    ports: ["127.0.0.1:8085:8085"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -136,6 +151,7 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -144,8 +160,10 @@ services:
       retries: 5
     restart: unless-stopped
 
-  token-service:
+  token-service:   # wallet tokenization: bonus, Sprint 3. Started only with --profile wallet
     image: ghcr.io/${GHCR_OWNER}/token-service:${TAG_TOKEN:-latest}
+    profiles: [wallet]
+    ports: ["127.0.0.1:8086:8086"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -165,6 +183,7 @@ services:
 
   fraud-service:
     image: ghcr.io/${GHCR_OWNER}/fraud-service:${TAG_FRAUD:-latest}
+    ports: ["127.0.0.1:8089:8089"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -184,6 +203,7 @@ services:
 
   issuer-auth-service:
     image: ghcr.io/${GHCR_OWNER}/issuer-auth-service:${TAG_ISSUER_AUTH:-latest}
+    ports: ["127.0.0.1:8087:8087"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -196,6 +216,7 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -206,6 +227,7 @@ services:
 
   card-service:
     image: ghcr.io/${GHCR_OWNER}/card-service:${TAG_CARD:-latest}
+    ports: ["127.0.0.1:8090:8090"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -215,9 +237,12 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      CARD_PAN_KEY: ${CARD_PAN_KEY:?set CARD_PAN_KEY in .env}     # AES-256 key of the card numbers
+      CARD_HMAC_KEY: ${CARD_HMAC_KEY:?set CARD_HMAC_KEY in .env}   # HMAC key of pan_hash and cvv_hmac
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health/liveness || exit 1"]
       interval: 15s
@@ -228,6 +253,7 @@ services:
 
   reconciliation-service:
     image: ghcr.io/${GHCR_OWNER}/reconciliation-service:${TAG_RECONCILIATION:-latest}
+    ports: ["127.0.0.1:8088:8088"]
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
@@ -240,6 +266,7 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health/liveness || exit 1"]
       interval: 15s

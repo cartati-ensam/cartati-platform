@@ -34,6 +34,8 @@ cp .env.example .env        # set the passwords
 docker compose -f docker-compose.infra.yml up -d
 ```
 
+To run the **whole system** (the shared environment), see [deploy/README.md](deploy/README.md).
+
 | Tool | URL |
 |---|---|
 | RabbitMQ | http://localhost:15672 |

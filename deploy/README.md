@@ -1,0 +1,118 @@
+# Shared environment: run the whole CARTATI system
+
+There is no server (decision of 2026-12-12). The **shared environment** is one **integration machine**
+that runs `docker-compose.yml` with the images built by each team's CI on GitHub (GHCR). Today the
+integration machine is the project manager's PC. Every team can run the same thing on its own machine.
+
+| File | What it starts |
+|---|---|
+| `docker-compose.infra.yml` | Infrastructure only: PostgreSQL (one database per service), RabbitMQ, Zipkin, Prometheus, Grafana. For a team that runs its own services from its IDE. |
+| `docker-compose.yml` | The whole system: the infrastructure above **plus** the 12 services, from their GHCR images. Never builds anything. |
+| `.env.example` | Every setting and secret. Copy it to `.env` (never committed). |
+| `postgres/init-databases.sh` | Creates the 10 databases and their roles at the first start of PostgreSQL. |
+
+## 1. Prerequisites (once)
+
+- **Docker Desktop** running, with at least **8 GB of memory** for Docker (Settings → Resources).
+- **Access to the images on GHCR.** Two cases:
+  - the org's packages are **public**: nothing to do;
+  - they are **private** (`docker pull` answers `unauthorized`): log in once with a GitHub personal
+    access token (classic) that has the `read:packages` scope:
+    ```
+    docker login ghcr.io -u <your-github-login>
+    ```
+    and paste the token as the password.
+
+## 2. First start
+
+From `cartati-platform/deploy/`:
+
+```
+cp .env.example .env
+```
+
+Edit `.env`:
+1. Replace every `change-me` with a real password.
+2. Generate the two card-service keys (card-service refuses to start without them) and paste them
+   into `CARD_PAN_KEY` and `CARD_HMAC_KEY`:
+   - Git Bash: `openssl rand -base64 32` (run it twice: one value per key)
+   - PowerShell:
+     ```
+     $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+     ```
+   Keep these two keys: if they change, the cards already issued can no longer be read or found.
+
+Then:
+
+```
+docker compose --env-file .env pull
+docker compose --env-file .env up -d
+```
+
+The first start takes 2 to 3 minutes: each service waits for PostgreSQL, RabbitMQ and Eureka to be
+healthy before it starts.
+
+## 3. Check that everything runs
+
+```
+docker compose --env-file .env ps
+```
+
+Every line must show `healthy`. Then open:
+
+| What | Address |
+|---|---|
+| Eureka: every service must be listed | http://localhost:8761 |
+| Gateway (entry for clients) | http://localhost:8080 |
+| RabbitMQ console (user and password from `.env`) | http://localhost:15672 |
+| Zipkin: traces | http://localhost:9411 |
+| Prometheus: metrics | http://localhost:9090 |
+| Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`) | http://localhost:3000 |
+
+Each business service is also published **on this machine only** (127.0.0.1), for Swagger
+(`/swagger-ui.html`) and the demo, until the gateway routes it (CFL-60):
+
+| Service | Port | Team |
+|---|---|---|
+| user-service | 8081 | platform (P7) |
+| acquirer-service | 8082 | A (P1) |
+| merchant-service | 8083 | A (P2) |
+| switch-service | 8084 | B (P3) |
+| clearing-service | 8085 | B (P4) |
+| token-service | 8086 | B (P4), only with `--profile wallet` |
+| issuer-auth-service | 8087 | C (P5) |
+| reconciliation-service | 8088 | C (P7) |
+| fraud-service | 8089 | B (P4) |
+| card-service | 8090 | C (P6) |
+
+## 4. Day to day
+
+| Need | Command (from `deploy/`) |
+|---|---|
+| Logs of one service | `docker compose --env-file .env logs -f card-service` |
+| Take the new images after merges | `docker compose --env-file .env pull` then `docker compose --env-file .env up -d` |
+| Restart one service | `docker compose --env-file .env restart card-service` |
+| Also start token-service (wallet, bonus) | `docker compose --env-file .env --profile wallet up -d` |
+| Stop everything, **keep** the data | `docker compose --env-file .env down` |
+| Stop everything and **delete all data** | `docker compose --env-file .env down -v` (the databases are recreated empty at the next start) |
+
+## 5. Reproducible deployment (demo, sprint review)
+
+`latest` is the last image built from `main`: it changes at every merge. Before a demo, pin the versions
+you tested: each CI also pushes the image with the **git SHA** of its commit. In `.env`:
+
+```
+TAG_CARD=d660fc8...        # the full commit SHA shown in the repo's Actions run
+```
+
+then `docker compose --env-file .env up -d`. The same `.env` gives the same system every time.
+
+## 6. When something goes wrong
+
+| Symptom | Cause and fix |
+|---|---|
+| `pull` → `unauthorized` | The packages are private: `docker login ghcr.io` (step 1). |
+| `pull` → `manifest unknown` | That image was never built: the CI of its repo is red. Tell the team that owns it. |
+| `required variable CARD_PAN_KEY is missing a value` | Generate the two card keys in `.env` (step 2). |
+| A service stays `unhealthy` or restarts in a loop | `docker compose --env-file .env logs <service>`. Most often: a database password that differs from `SERVICE_DB_PASSWORD` used at the FIRST start of PostgreSQL. Fix `.env`, then `down -v` and `up -d`. |
+| `port is already allocated` | Something else uses the port (often a service started from the IDE). Stop it. |
