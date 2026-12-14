@@ -85,6 +85,18 @@ Each business service is also published **on this machine only** (127.0.0.1), fo
 | fraud-service | 8089 | B (P4) |
 | card-service | 8090 | C (P6) |
 
+### Find a payment in Zipkin
+
+1. Open http://localhost:9411 and click **Run Query** once to list recent traces.
+2. In the search bar choose **tagQuery** and type `transactionId=<the payment's transactionId>`.
+3. Open the trace: each service the payment went through is one line, with its duration. A red line is
+   the service that failed, and a long one is the service that timed out.
+
+The same id appears in the logs as `txn=<transactionId>`:
+`docker compose --env-file .env logs card-service | grep txn=<transactionId>`.
+A service that is missing from the trace has not applied the tracing rule yet
+(`docs/conventions.md`, "Tracing").
+
 ## 4. Day to day
 
 | Need | Command (from `deploy/`) |

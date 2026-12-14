@@ -36,6 +36,39 @@ Changing one is a ticket for the project manager (DevOps lead), applied to all r
 - Dates: `Instant` / UTC everywhere.
 - Schema changes only through Flyway; `ddl-auto: validate`.
 
+## Tracing: find a payment by its transactionId (CFL-54)
+
+One payment = one trace in Zipkin, searchable by `transactionId`. Every service on the payment path
+(acquirer, switch, fraud, issuer-auth, card, merchant) does these three things:
+
+1. In `application.yml`, under `management.tracing` (next to `sampling`):
+
+   ```yaml
+   baggage:
+     remote-fields: transactionId        # travels as the HTTP header "transactionId"
+     tag-fields: transactionId           # Zipkin tag: search transactionId=<id>
+     correlation:
+       fields: transactionId             # copied into the MDC: logs print txn=<id>
+   ```
+
+2. Where the `transactionId` is first known in a request (usually the controller), put it in the trace:
+
+   ```java
+   try (BaggageInScope b = tracer.createBaggageInScope("transactionId", transactionId.toString())) {
+       return service.handle(request);   // io.micrometer.tracing.Tracer, injected
+   }
+   ```
+
+   Calls made inside that block carry it to the next service. A service that receives the header gets
+   it without doing anything; step 2 still matters when the caller has no tracing config.
+
+3. Build every HTTP client from the `RestClient.Builder` (or `WebClient.Builder`) **bean** that Spring
+   injects. `RestClient.create()` or `new RestTemplate()` don't send the trace headers, so the trace stops there.
+
+Only the `transactionId` goes in baggage and tags: **never** a PAN, CVV, OTP or balance (baggage is
+sent as plain HTTP headers). Reference implementation: card-service, `InternalCardController` and
+`TransactionTracingIntegrationTest`.
+
 ## Timeouts (nested — each longer than the one below)
 
 | Call | Max |
