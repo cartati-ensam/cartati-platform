@@ -23,6 +23,12 @@ import com.bankati.user.domain.User;
 import com.bankati.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import javax.crypto.spec.SecretKeySpec;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
+import com.bankati.user.security.JwtProperties;
+
 
 /**
  * Parcours complet dans le service :
@@ -38,6 +44,9 @@ class AuthFlowIntegrationTest {
     private static final String ADMIN_PHONE = "0600000000";
     private static final String ADMIN_INITIAL_PASSWORD = "Admin-Initial-2026";
     private static final String ADMIN_NEW_PASSWORD = "Admin-Nouveau-2026";
+
+    @Autowired
+    private JwtProperties jwtProperties;
 
     @Autowired
     private MockMvc mvc;
@@ -148,6 +157,19 @@ class AuthFlowIntegrationTest {
     void user_service_does_not_set_the_correlation_header_itself() throws Exception {
         mvc.perform(get("/api/users/me").header("X-Correlation-Id", "test-123"))
             .andExpect(header().doesNotExist("X-Correlation-Id"));
+    }
+
+    @Test
+    void login_returns_a_signed_jwt_with_user_id_and_role() throws Exception {
+        User user = userRepository.save(User.create("0655555555", "Test", "Jwt", null,
+            "DD444444", Role.CLIENT, passwordEncoder.encode("Bon-Mot-De-Passe-1"), null));
+        JsonNode response = login("0655555555", "Bon-Mot-De-Passe-1");
+        Jwt jwt = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(
+                jwtProperties.secret().getBytes(StandardCharsets.UTF_8), "HmacSHA256")).build()
+            .decode(response.get("accessToken").asText());
+        assertThat(response.get("tokenType").asText()).isEqualTo("Bearer");
+        assertThat(jwt.getSubject()).isEqualTo(user.getId().toString());
+        assertThat(jwt.getClaimAsStringList("roles")).containsExactly("CLIENT");
     }
 
     private JsonNode login(String phone, String password) throws Exception {

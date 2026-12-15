@@ -33,8 +33,8 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Vérifier ses identifiants (numéro de téléphone et mot de passe)")
-    @ApiResponse(responseCode = "200", description = "Identifiants corrects")
+    @Operation(summary = "Se connecter (numéro de téléphone et mot de passe) et recevoir un JWT")
+    @ApiResponse(responseCode = "200", description = "Identifiants corrects : JWT signé, valable expiresIn secondes")
     @ApiResponse(responseCode = "401", description = "INVALID_CREDENTIALS : numéro inconnu ou mauvais mot de passe")
     @ApiResponse(responseCode = "403", description = "ACCOUNT_BLOCKED : compte bloqué (5e échec ou blocage par un administrateur)")
     public LoginResponse login(@Valid @RequestBody LoginRequest request) {

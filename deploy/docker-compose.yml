@@ -47,7 +47,7 @@ services:
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka
       ZIPKIN_URL: http://zipkin:9411/api/v2/spans
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}   # same key in gateway and user-service (CFL-58)
     depends_on:
       discovery-service: { condition: service_healthy }
     healthcheck:
@@ -70,7 +70,7 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       ADMIN_PHONE: ${ADMIN_PHONE}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}   # same key in gateway and user-service (CFL-58)
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
