@@ -238,6 +238,7 @@ services:
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
       SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env}   # HMAC key of the one-time codes (CFL-81)
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
