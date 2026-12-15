@@ -2,6 +2,7 @@ package com.bankati.user.service;
 
 import java.util.UUID;
 
+import com.bankati.user.security.AccessTokenIssuer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -20,21 +21,23 @@ import com.bankati.user.repository.UserRepository;
 /**
  * Vérification des identifiants et changement de mot de passe.
  *
- * Version 0 : la connexion vérifie le mot de passe mais n'émet aucun token.
+ *  Une connexion réussie remet un JWT signé.
  */
 @Service
 @Transactional(readOnly = true)
 public class AuthService {
 
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
-
+    private final AccessTokenIssuer accessTokenIssuer;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     static final int MAX_FAILED_ATTEMPTS = 5;
 
-    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthService(UserRepository userRepository, PasswordEncoder passwordEncoder,
+                       AccessTokenIssuer accessTokenIssuer) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.accessTokenIssuer = accessTokenIssuer;
     }
 
     @Transactional(noRollbackFor = {InvalidCredentialsException.class, AccountBlockedException.class})
@@ -58,7 +61,9 @@ public class AuthService {
         }
         user.registerSuccessfulLogin();
         log.info("Connexion réussie id={} role={}", user.getId(), user.getRole());
-        return new LoginResponse(user.getId(), user.getRole(), user.isMustChangePassword());
+        AccessTokenIssuer.AccessToken token = accessTokenIssuer.issueFor(user);
+        return new LoginResponse(token.value(), "Bearer", token.ttl().toSeconds(),
+            user.getId(), user.getRole(), user.isMustChangePassword());
     }
 
     @Transactional

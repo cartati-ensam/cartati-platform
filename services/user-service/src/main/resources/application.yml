@@ -30,6 +30,12 @@ bankati:
     admin-phone: ${ADMIN_PHONE:}
     admin-password: ${ADMIN_PASSWORD:}
 
+  jwt:
+    # Clé partagée avec la Gateway. Sans elle, le service ne démarre pas.
+    secret: ${JWT_SECRET:}
+    issuer: user-service
+    ttl: 30m
+
 management:
   endpoints:
     web:

@@ -15,6 +15,10 @@ bankati:
     admin-phone: "0600000000"
     admin-password: Admin-Initial-2026
 
+  jwt:
+    # Clé de test uniquement, la vraie vient de JWT_SECRET
+    secret: cle-de-test-uniquement-0123456789-abcdef
+
 management:
   tracing:
     # Pas de Zipkin pendant les tests

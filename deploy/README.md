@@ -44,6 +44,9 @@ Edit `.env`:
 3. Generate the issuer-auth-service key of the one-time codes the same way (issuer-auth-service
    refuses to start without it) and paste it into `OTP_HMAC_SECRET`. Changing it later only
    invalidates the codes waiting to be typed (5 minutes at most).
+4. Generate the JWT signing key the same way and paste it into `JWT_SECRET` (shared by user-service
+   and the gateway). user-service refuses to start without it, or with the old `change-me…` value.
+   Changing it later only forces everyone to log in again.
 
 Then:
 
@@ -130,5 +133,6 @@ then `docker compose --env-file .env up -d`. The same `.env` gives the same syst
 | `pull` → `manifest unknown` | That image was never built: the CI of its repo is red. Tell the team that owns it. |
 | `required variable CARD_PAN_KEY is missing a value` | Generate the two card keys in `.env` (step 2). |
 | `required variable OTP_HMAC_SECRET is missing a value` | Generate the OTP key in `.env` (step 3). |
+| `required variable JWT_SECRET is missing a value`, or user-service stops with `JWT_SECRET …` | Generate the JWT key in `.env` (step 4). |
 | A service stays `unhealthy` or restarts in a loop | `docker compose --env-file .env logs <service>`. Most often: a database password that differs from `SERVICE_DB_PASSWORD` used at the FIRST start of PostgreSQL. Fix `.env`, then `down -v` and `up -d`. |
 | `port is already allocated` | Something else uses the port (often a service started from the IDE). Stop it. |
