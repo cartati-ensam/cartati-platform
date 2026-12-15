@@ -41,6 +41,9 @@ Edit `.env`:
      $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
      ```
    Keep these two keys: if they change, the cards already issued can no longer be read or found.
+3. Generate the issuer-auth-service key of the one-time codes the same way (issuer-auth-service
+   refuses to start without it) and paste it into `OTP_HMAC_SECRET`. Changing it later only
+   invalidates the codes waiting to be typed (5 minutes at most).
 
 Then:
 
@@ -126,5 +129,6 @@ then `docker compose --env-file .env up -d`. The same `.env` gives the same syst
 | `pull` → `unauthorized` | The packages are private: `docker login ghcr.io` (step 1). |
 | `pull` → `manifest unknown` | That image was never built: the CI of its repo is red. Tell the team that owns it. |
 | `required variable CARD_PAN_KEY is missing a value` | Generate the two card keys in `.env` (step 2). |
+| `required variable OTP_HMAC_SECRET is missing a value` | Generate the OTP key in `.env` (step 3). |
 | A service stays `unhealthy` or restarts in a loop | `docker compose --env-file .env logs <service>`. Most often: a database password that differs from `SERVICE_DB_PASSWORD` used at the FIRST start of PostgreSQL. Fix `.env`, then `down -v` and `up -d`. |
 | `port is already allocated` | Something else uses the port (often a service started from the IDE). Stop it. |
