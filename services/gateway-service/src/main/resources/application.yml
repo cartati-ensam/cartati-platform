@@ -19,6 +19,12 @@ spring:
           predicates:
             - Path=/api/users/**
 
+bankati:
+  jwt:
+    # Même clé que user-service (variable JWT_SECRET). Sans elle, la Gateway ne démarre pas.
+    secret: ${JWT_SECRET:}
+    issuer: user-service            # doit être égal à bankati.jwt.issuer de user-service
+
 eureka:
   client:
     service-url:

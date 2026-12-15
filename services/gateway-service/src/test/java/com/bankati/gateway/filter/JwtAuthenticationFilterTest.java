@@ -1,0 +1,192 @@
+package com.bankati.gateway.filter;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.crypto.spec.SecretKeySpec;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.cloud.gateway.filter.GatewayFilterChain;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.web.server.ServerWebExchange;
+
+import com.bankati.gateway.security.JwtConfig;
+import com.bankati.gateway.security.JwtProperties;
+import com.nimbusds.jose.jwk.source.ImmutableSecret;
+
+import reactor.core.publisher.Mono;
+
+/**
+ * Tests de sécurité de la Gateway : le filtre est essayé sans Docker ni Eureka,
+ * avec de vrais tokens signés comme le fait user-service.
+ */
+class JwtAuthenticationFilterTest {
+
+    private static final String SECRET = "cle-de-test-gateway-0123456789-0123456789-0123456789-0123456789-abcdef";
+    private static final String OTHER_SECRET = "une-autre-cle-de-test-0123456789-0123456789-0123456789-ab";
+    private static final String ISSUER = "user-service";
+    private static final String USER_ID = "3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c";
+    private static final String FAKE_ADMIN_ID = "00000000-0000-0000-0000-00000000ad01";
+
+    private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(
+            new JwtConfig().jwtDecoder(new JwtProperties(SECRET, ISSUER)));
+
+    /** Mémorise la requête que la Gateway transmettrait au service : vide si elle l'a bloquée. */
+    private final AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
+    private final GatewayFilterChain chain = exchange -> {
+        forwarded.set(exchange);
+        return Mono.empty();
+    };
+
+    // ---- Critère 1 : une requête sans JWT valide est refusée (401) ----
+
+    @Test
+    void request_without_token_is_refused() {
+        ServerWebExchange exchange = exchange(HttpMethod.GET, "/api/users/me", null, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertRefused(exchange);
+    }
+
+    @Test
+    void request_with_garbage_token_is_refused() {
+        assertRefused(run("Bearer pas-un-jwt", null));
+    }
+
+    @Test
+    void request_with_token_signed_by_someone_else_is_refused() {
+        assertRefused(run("Bearer " + token(OTHER_SECRET, ISSUER, Duration.ofMinutes(30)), null));
+    }
+
+    @Test
+    void request_with_expired_token_is_refused() {
+        assertRefused(run("Bearer " + token(SECRET, ISSUER, Duration.ofHours(-1)), null));
+    }
+
+    @Test
+    void request_with_token_from_another_issuer_is_refused() {
+        assertRefused(run("Bearer " + token(SECRET, "autre-service", Duration.ofMinutes(30)), null));
+    }
+
+    @Test
+    void request_with_another_authentication_scheme_is_refused() {
+        assertRefused(run("Basic dXNlcjpwYXNz", null));
+    }
+
+    @Test
+    void refusal_is_a_401_with_a_stable_error_code() {
+        ServerWebExchange exchange = run(null, null);
+
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer");
+        assertThat(((org.springframework.mock.http.server.reactive.MockServerHttpResponse) exchange.getResponse())
+                .getBodyAsString().block()).contains("\"code\":\"UNAUTHENTICATED\"");
+    }
+
+    // ---- Critère 2 : un X-User-Id envoyé par le client est ignoré ----
+
+    @Test
+    void valid_token_goes_through_with_the_user_id_of_the_token() {
+        run("Bearer " + token(SECRET, ISSUER, Duration.ofMinutes(30)), null);
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo(USER_ID);
+    }
+
+    @Test
+    void fake_user_id_sent_with_a_valid_token_is_overwritten() {
+        run("Bearer " + token(SECRET, ISSUER, Duration.ofMinutes(30)), FAKE_ADMIN_ID);
+
+        List<String> values = forwarded.get().getRequest().getHeaders().get("X-User-Id");
+        assertThat(values).containsExactly(USER_ID);       // une seule valeur : celle du token
+    }
+
+    @Test
+    void fake_user_id_alone_is_not_enough() {
+        assertRefused(run(null, FAKE_ADMIN_ID));
+    }
+
+    // ---- La connexion est le seul chemin public ----
+
+    @Test
+    void login_goes_through_without_token_and_without_the_fake_user_id() {
+        ServerWebExchange exchange = exchange(HttpMethod.POST, "/api/auth/login", null, FAKE_ADMIN_ID);
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,  /api/auth/login",            // mauvaise méthode
+            "POST, /api/auth/login/",           // barre finale
+            "POST, /api/auth/change-password",  // exige un token
+            "POST, /api/users",
+            "GET,  /api/auth/loginx"
+    })
+    void every_other_path_requires_a_token(String method, String path) {
+        ServerWebExchange exchange = exchange(HttpMethod.valueOf(method), path, null, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertRefused(exchange);
+    }
+
+    // ---- Outils ----
+
+    private ServerWebExchange run(String authorization, String userIdHeader) {
+        ServerWebExchange exchange = exchange(HttpMethod.GET, "/api/users/me", authorization, userIdHeader);
+        filter.filter(exchange, chain).block();
+        return exchange;
+    }
+
+    private void assertRefused(ServerWebExchange exchange) {
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(forwarded.get()).as("la requête ne doit jamais atteindre le service").isNull();
+    }
+
+    private static ServerWebExchange exchange(HttpMethod method, String path, String authorization, String userId) {
+        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.method(method, path);
+        if (authorization != null) {
+            request.header(HttpHeaders.AUTHORIZATION, authorization);
+        }
+        if (userId != null) {
+            request.header("X-User-Id", userId);
+        }
+        return MockServerWebExchange.from(request.build());
+    }
+
+    private static String token(String secret, String issuer, Duration validity) {
+        Instant exp = Instant.now().plus(validity);
+        JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(issuer)
+                .subject(USER_ID)
+                .issuedAt(exp.minus(Duration.ofMinutes(30)))
+                .expiresAt(exp)
+                .claim("roles", List.of("CLIENT"))
+                .build();
+        NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableSecret<>(
+                new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256")));
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+                .getTokenValue();
+    }
+}
