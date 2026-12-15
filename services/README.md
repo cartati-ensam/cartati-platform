@@ -41,9 +41,25 @@ de `userId`, `role` et `passwordChangeRequired`.
   user-service refuse de démarrer. En local : `openssl rand -base64 32`.
 - **Pas de donnée personnelle** dans le token : il est signé, pas chiffré, donc lisible par tous.
 
-Reste à faire dans la Gateway : vérifier la signature (HS256 seulement), `exp` et `iss` ; supprimer tout
-`X-User-Id` reçu et le remplir avec `sub` ; si `password_change_required` est vrai, n'autoriser que
-`/api/auth/change-password`. D'ici là, user-service fait encore confiance à `X-User-Id`.
+### gateway-service : la vérification du JWT (CFL-59)
+
+`JwtAuthenticationFilter` s'applique à toutes les requêtes routées :
+
+1. Tout `X-User-Id` envoyé par le client est supprimé.
+2. Seul `POST /api/auth/login` (chemin exact) passe sans token. Tout le reste exige `Authorization: Bearer <JWT>`,
+   sinon la réponse est **401** `UNAUTHENTICATED`. La cause (expiré, mauvaise signature…) n'est pas détaillée.
+3. Le token est vérifié : signature **HS256 imposée par la Gateway** (un token `alg: none` ou HS512 est refusé),
+   expiration et `iss = user-service`.
+4. `X-User-Id` est écrit à partir du claim `sub`. Les services derrière la Gateway lisent donc un identifiant
+   qui vient du token, jamais du client.
+
+La Gateway utilise la même variable `JWT_SECRET` que user-service et refuse aussi de démarrer sans elle.
+Tests : `JwtAuthenticationFilterTest` (comportement du filtre), `JwtDecoderTest` (token), `JwtPropertiesTest` (clé).
+
+**Limites connues :**
+- `password_change_required` n'est pas encore appliqué par la Gateway : un token à mot de passe provisoire passe partout.
+- `user-service` est encore publié sur `127.0.0.1:8081` dans `deploy/docker-compose.yml` : un appel direct
+  contourne la Gateway et son `X-User-Id` n'est alors pas protégé. À retirer quand les routes de la Gateway sont prêtes (CFL-60).
 
 Build and test from the repo root (no local Maven needed):
 
@@ -61,6 +77,7 @@ Sprint 0 tickets (not done on purpose — the first two are graded tasks):
 - [ ] Check "blocked" before checking the password; refuse `change-password` for blocked users.
 - [ ] Rename `com.cardflow` / `bankati` leftovers to `com.cartati`.
 - [x] (CFL-58) JWT, part 1: user-service issues the signed token at login.
-- [ ] JWT, part 2: replace `X-User-Id` trust: the gateway validates the token, strips any incoming `X-User-Id` and sets it from the token.
+- [x] (CFL-59) JWT, part 2: the gateway validates the token, strips any incoming `X-User-Id` and sets it from the token.
+- [ ] Gateway: enforce `password_change_required` (only `/api/auth/change-password` allowed) and close the direct port 8081.
 - [ ] Gateway routes for the team services and frontends.
 - [ ] `X-Correlation-Id` appears twice in responses (set by the gateway AND by user-service). Fix: `DedupeResponseHeader=X-Correlation-Id` default filter on the gateway, or only set it in the gateway.

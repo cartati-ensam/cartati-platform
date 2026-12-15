@@ -7,8 +7,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * Point d'entrée unique de CardFlow : toutes les requêtes des clients passent ici
  * et sont routées vers le bon service.
  *
- * Version 0 : aucune vérification d'identité n'est faite ici.
- * L'authentification est à intégrer par les équipes.
+ * L'identité est vérifiée ici : voir JwtAuthenticationFilter (JWT obligatoire, X-User-Id réécrit).
  */
 @SpringBootApplication
 public class GatewayApplication {
