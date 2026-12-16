@@ -39,7 +39,7 @@ Plus `transactionId` whenever the event is about a payment, so it can be followe
 | Item | Rule |
 |---|---|
 | Exchange | one per business area (`payments`, `cards`, `issuer`, `clearing`), type **topic**, **durable** |
-| Queue | one per consumer and routing key, named `<consumer-service>.<routing-key>`, durable, bound to its exchange with the routing key |
+| Queue | one per consumer and routing key, named `<consumer-service>.<routing-key>` (the Spring application name, e.g. `issuer-service`, not the module), durable, bound to its exchange with the routing key |
 | Message | JSON, `content_type=application/json`, persistent (delivery mode 2), header `x-correlation-id` = `transactionId` when there is one |
 | Failure | 3 attempts, then the message goes to the dead-letter exchange `cartati.dlx` → queue `<queue>.dlq`, to inspect by hand. Never lose it silently |
 | Ack | only after the DB transaction is committed |
@@ -48,14 +48,16 @@ Plus `transactionId` whenever the event is about a payment, so it can be followe
 
 | Exchange / routing key | Producer | Consumers (queue) | Meaning | Schema |
 |---|---|---|---|---|
-| `payments` / `transaction.status.changed` | acquirer-service (P1) | merchant-service (P2): `merchant-service.transaction.status.changed` | A payment changed status at the acquirer. Feeds the merchant's transaction list | [schema](transaction.status.changed.schema.json) |
-| `cards` / `card.status.changed` | card-service (P6) | issuer-auth-service (P5): `issuer-auth-service.card.status.changed` | A card was issued, or its status or limits changed. Updates `card_snapshots` (limits). **Blocking is checked live, not through this event** | [schema](card.status.changed.schema.json) |
-| `issuer` / `card.operation.recorded` | issuer-auth-service (P5) | card-service (P6): `card-service.card.operation.recorded` | An operation was recorded on a card (authorization, reversal, refund, top-up). Feeds `card_transactions` and the cardholder app's history | [schema](card.operation.recorded.schema.json) |
-| `clearing` / `clearing.file.ready` | clearing-service (P4) | reconciliation-service (P7): `reconciliation-service.clearing.file.ready` | The end-of-day file is ready. The event carries the path, totals and SHA-256; the file itself is downloaded | [schema](clearing.file.ready.schema.json) |
+| `payments` / `transaction.status.changed` | acquirer-service, module payment (P1) | acquirer-service, module merchant (P2): `acquirer-service.transaction.status.changed` | A payment changed status at the acquirer. Feeds the merchant's transaction list | [schema](transaction.status.changed.schema.json) |
+| `cards` / `card.status.changed` | card-service (P6) | issuer-service, module authorization (P5): `issuer-service.card.status.changed` | A card was issued, or its status or limits changed. Updates `card_snapshots` (limits). **Blocking is checked live, not through this event** | [schema](card.status.changed.schema.json) |
+| `issuer` / `card.operation.recorded` | issuer-service, module authorization (P5) | card-service (P6): `card-service.card.operation.recorded` | An operation was recorded on a card (authorization, reversal, refund, top-up). Feeds `card_transactions` and the cardholder app's history | [schema](card.operation.recorded.schema.json) |
+| `clearing` / `clearing.file.ready` | switch-service, module clearing (P4) | issuer-service, module reconciliation (P7): `issuer-service.clearing.file.ready` | The end-of-day file is ready. The event carries the path, totals and SHA-256; the file itself is downloaded from switch-service | [schema](clearing.file.ready.schema.json) |
 
 **Why `card.operation.recorded`?** The first draft sent `transaction.status.changed` to card-service too. But the acquirer only knows the masked PAN, so card-service could not tell which card a payment belongs to. The issuer knows the `cardId`, so it publishes the cardholder side.
 
-**Optional (bonus), no schema yet:** `notifications` / `cardholder.notify`, from issuer-auth-service to the cardholder app (push or websocket). Add its schema through a change request if the team builds it.
+**Two modules, one service (ADR-0004).** `transaction.status.changed` now goes from one module of acquirer-service to another. It stays an event on RabbitMQ on purpose: the merchant module never reads the payment tables, and the outbox keeps the status change and the event in one transaction.
+
+**Optional (bonus), no schema yet:** `notifications` / `cardholder.notify`, from issuer-service to the cardholder app (push or websocket). Add its schema through a change request if the team builds it.
 
 ## Versioning
 
@@ -65,6 +67,6 @@ Plus `transactionId` whenever the event is about a payment, so it can be followe
 
 ## Removed names
 
-- `transaction.authorized` and `transaction.reversed`: clearing reads the switch journal through its API.
+- `transaction.authorized` and `transaction.reversed`: the clearing module reads the switch journal directly (same service, through the routing module's `service` package).
 - `clearing.file.available`: renamed `clearing.file.ready`.
 - `transaction.status.changed` → card-service: replaced by `card.operation.recorded`.

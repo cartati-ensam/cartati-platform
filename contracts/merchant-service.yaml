@@ -3,11 +3,12 @@ info:
   title: CARTATI Merchant Service API
   version: 0.1.0
   description: |
-    Merchant and terminal management (Team A / merchant-service).
-    Used by the merchant portal and internal tooling.
+    Merchant and terminal management (Team A / acquirer-service, module merchant, P2).
+    Used by the merchant portal (merchant-web, through the gateway) and internal tooling.
+    The file keeps its name; the API now lives in acquirer-service (ADR-0004).
 
 servers:
-  - url: http://localhost:8083
+  - url: http://localhost:8082   # acquirer-service port when run locally
 
 tags:
   - name: Merchants

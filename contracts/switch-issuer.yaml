@@ -1,5 +1,5 @@
 # =============================================================================
-#  CONTRACT: Team B (switch-service) ──calls──▶ Team C (issuer-auth-service)
+#  CONTRACT: Team B (switch-service) ──calls──▶ Team C (issuer-service)
 # =============================================================================
 #  WHAT IS THIS FILE?
 #    The API that the ISSUER (the cardholder's bank) offers to the switch.
@@ -11,7 +11,7 @@
 #    1. The switch receives an authorization from the acquirer.
 #    2. It looks at the BIN (first 6 digits of the card) in bin_routes to
 #       find the issuer, asks fraud-service, then calls THIS API.
-#    3. issuer-auth-service decides:
+#    3. issuer-service decides:
 #         - asks card-service live: card exists, not blocked, CVV ok, not expired
 #         - checks limits (daily / monthly) and the balance
 #         - debits in ONE local transaction (version or SELECT ... FOR UPDATE)
@@ -44,21 +44,22 @@ info:
   title: CARTATI — Switch → Issuer
   version: 0.1.0
   description: |
-    Provider: issuer-auth-service (Team C). Consumer: switch-service (Team B).
+    Provider: issuer-service (Team C). Consumer: switch-service (Team B).
     DRAFT — CFL-25 proposal, to be approved by Team B and Team C in Sprint 0.
     The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
     after that it decides BANQUE_INDISPONIBLE and sends a reversal. The issuer
     does not expose bank-unavailable as an HTTP 503 on this contract. If the
     issuer's internal card-service is unavailable during the 500 ms live check,
-    issuer-auth-service answers immediately with 200 + REFUSEE +
+    issuer-service answers immediately with 200 + REFUSEE +
     BANQUE_INDISPONIBLE; no debit has occurred and the switch does not reverse.
-    For every authorization, issuer-auth-service checks card status, expiry and
+    For every authorization, issuer-service checks card status, expiry and
     CVV synchronously through card-service (target: under 500 ms); card_snapshots
     contains limits/prepaid data only. After a decision or ledger movement, the
     issuer publishes card.operation.recorded via its transactional outbox.
 
-    The switch calls fraud-service (POST /api/fraud/evaluate) and, for wallet
-    flows, token-service (POST /api/tokens/resolve) before this API. The
+    The switch calls fraud-service, module detection (POST /api/fraud/evaluate)
+    and, for wallet flows, fraud-service, module token (POST /api/tokens/resolve)
+    before this API. They are two separate HTTP calls. The
     approved P4 budgets are 300 ms for fraud and 500 ms for token resolution.
     The switch reserves 200 ms for routing, journaling and network overhead.
     The 3-second end-to-end budget therefore covers fraud + issuer + switch
@@ -72,19 +73,23 @@ x-switch-timeout-ms: 3000
 x-card-check-response-budget-ms: 500
 x-switch-overhead-budget-ms: 200
 x-downstream-dependencies:
-  fraud-service:
+  fraud-detection:
+    service: fraud-service
+    module: detection
     operation: POST /api/fraud/evaluate
     owner: Team B / P4
     parent-budget-ms: 3000
     per-call-budget-ms: 300
-  token-service:
+  fraud-token:
+    service: fraud-service
+    module: token
     operation: POST /api/tokens/resolve
     owner: Team B / P4
     parent-budget-ms: 3000
     per-call-budget-ms: 500
 
 servers:
-  - url: http://localhost:8087   # issuer-auth-service port when run locally
+  - url: http://localhost:8087   # issuer-service port when run locally
 
 paths:
 
@@ -101,7 +106,7 @@ paths:
         OTP_REQUIRED, the same transactionId may be resubmitted with otp to finish
         the challenge. The issuer must reject a known transactionId whose business
         data differs from the first request with 409 Conflict. Before the balance
-        and limit check, issuer-auth-service asks card-service live for card status,
+        and limit check, issuer-service asks card-service live for card status,
         expiry and CVV; a blocked, expired, unknown or CVV-invalid card is refused.
         The balance debit and its ledger entry are one local locked transaction.
         The ledger operationId for an authorization is transactionId.
@@ -204,7 +209,7 @@ paths:
       operationId: refund
       summary: Credit an account for a full or partial refund. Idempotent on refundId.
       description: |
-        Only merchant-service starts a refund: it creates refundId and verifies that
+        Only the merchant module of acquirer-service starts a refund: it creates refundId and verifies that
         the total refunded amount does not exceed the captured amount. The switch
         forwards refundId unchanged. The issuer credits the account and records a
         REFUND ledger entry whose operationId is refundId. Repeating the same
@@ -286,7 +291,7 @@ components:
             - $ref: './common/common.yaml#/components/schemas/RefusalCode'
           description: |
             Required when status is REFUSEE; absent for AUTORISEE and OTP_REQUIRED.
-            BANQUE_INDISPONIBLE may be returned by issuer-auth-service when its
+            BANQUE_INDISPONIBLE may be returned by issuer-service when its
             500 ms card-service check fails, or produced by the switch when the
             issuer does not answer within 3 seconds.
         authorizationCode:
@@ -302,8 +307,8 @@ components:
       type: object
       description: |
         Full or partial refund. The amount must not exceed the captured amount
-        still available for refund. refundId is created by merchant-service and
-        remains unchanged through switch, issuer, clearing and reconciliation.
+        still available for refund. refundId is created by the merchant module of acquirer-service and
+        remains unchanged through the switch (routing, clearing) and the issuer (authorization, reconciliation).
       required: [refundId, transactionId, amountMinor, currency, requestedAt]
       properties:
         refundId: { $ref: './common/common.yaml#/components/schemas/RefundId' }
