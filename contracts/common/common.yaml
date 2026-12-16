@@ -44,7 +44,7 @@ components:
 
     # ── The id of ONE payment, end to end ──────────────────────────────────
     #  Created by acquirer-service (Team A) when the customer pays, then
-    #  copied UNCHANGED by the switch, the issuer, clearing, reconciliation.
+    #  copied UNCHANGED by the switch (routing, clearing) and the issuer (authorization, reconciliation).
     #  It is the idempotency key (UNIQUE in every table keyed by a payment)
     #  and it appears in every log line (MDC), so one payment can be followed
     #  across all services and in Zipkin.
@@ -54,13 +54,13 @@ components:
       description: Created by Team A, unchanged end to end.
 
     # ── The id of ONE refund, end to end ────────────────────────────────────
-    #  Created by merchant-service (Team A) when a merchant refunds a captured
-    #  payment (total or partial), then copied UNCHANGED by switch, issuer,
-    #  clearing and reconciliation.
+    #  Created by the merchant module of acquirer-service (Team A) when a merchant
+    #  refunds a captured payment (total or partial), then copied UNCHANGED by the
+    #  switch (routing, clearing) and the issuer (authorization, reconciliation).
     RefundId:
       type: string
       format: uuid
-      description: Created by merchant-service (Team A), unchanged end to end.
+      description: Created by the merchant module of acquirer-service (Team A), unchanged end to end.
 
     # ── Money ──────────────────────────────────────────────────────────────
     #  Always an INTEGER number of cents ("minor units"):

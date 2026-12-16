@@ -1,11 +1,11 @@
 # =============================================================================
-#  CONTRACT: Team C internal — issuer-auth-service ──calls──▶ card-service
+#  CONTRACT: Team C internal — issuer-service ──calls──▶ card-service
 # =============================================================================
 #  WHAT IS THIS FILE?
-#    The LIVE card check (CFL-39). For every authorization, issuer-auth-service
+#    The LIVE card check (CFL-39). For every authorization, issuer-service
 #    (P5) asks card-service (P6): "does this card exist, is it usable, are the
 #    expiry and the CVV right?" before touching any money.
-#    card-service implements it, issuer-auth-service calls it.
+#    card-service implements it, issuer-service calls it.
 #
 #  WHY LIVE, AND NOT FROM A COPY?
 #    A blocked card must NEVER be accepted. issuer_db.card_snapshots keeps only
@@ -21,14 +21,14 @@
 #    card-service answers with ids and a result, never with secrets.
 #
 #  WHERE IT SITS IN THE PAYMENT
-#    switch ──POST /api/issuer/authorizations──▶ issuer-auth
+#    switch ──POST /api/issuer/authorizations──▶ issuer-service
 #                                             │ 1. this call (card check)
 #                                             │ 2. OTP if needed
 #                                             │ 3. limits + balance + debit, ONE locked transaction
 #    switch ◀───── AUTORISEE / REFUSEE ───────┘
 #
 #  TIMEOUTS (ADR-0002, nested)
-#    card-service answers in < 500 ms. issuer-auth waits 500 ms at most,
+#    card-service answers in < 500 ms. issuer-service waits 500 ms at most,
 #    inside its own 2 s budget (switch 3 s, acquirer 5 s).
 #    No answer, a 5xx or a broken body → the issuer REFUSES. A payment is
 #    never accepted because the card check could not be done.
@@ -36,7 +36,7 @@
 #
 #  SECURITY
 #    - Internal only: /internal/** is NOT routed by gateway-service. Only
-#      issuer-auth-service calls it, through Eureka (lb://card-service).
+#      issuer-service calls it, through Eureka (lb://card-service).
 #    - POST and not GET: the PAN must never appear in a URL (URLs are logged).
 #    - Neither side logs the body. Log transactionId, cardId and result only.
 #    - The response never contains the PAN, the CVV or the expiry.
@@ -50,7 +50,7 @@
 #    issuer refuses the second one itself, under its account lock, because an
 #    AUTORISEE authorization already exists for that card_id.
 #
-#  FROM result TO THE REFUSAL CODE SENT TO THE SWITCH (decided by issuer-auth)
+#  FROM result TO THE REFUSAL CODE SENT TO THE SWITCH (decided by issuer-service)
 #    OK                        → continue (OTP, limits, balance)
 #    UNKNOWN_CARD              → CARTE_INCONNUE
 #    BLOCKED, OPPOSED, CLOSED  → CARTE_BLOQUEE
@@ -60,7 +60,7 @@
 #    VIRTUAL_ALREADY_USED      → CARTE_EXPIREE
 #    VIRTUAL_AMOUNT_EXCEEDED   → PLAFOND_DEPASSE
 #    VIRTUAL_WRONG_MERCHANT    → CARTE_BLOQUEE
-#    timeout / 5xx             → BANQUE_INDISPONIBLE (200 + REFUSEE, answered at once by issuer-auth)
+#    timeout / 5xx             → BANQUE_INDISPONIBLE (200 + REFUSEE, answered at once by issuer-service)
 #
 #  STATUS: DRAFT v0.1.0 (CFL-39). Becomes official when tagged with the other
 #  contracts (contracts-v1.0). Only Team C must approve it (P5 + P6).
@@ -68,7 +68,7 @@
 #  DECISIONS (with P6):
 #    - CARTE_INCONNUE and CVV_INVALIDE are added to common.yaml RefusalCode,
 #      so an unknown card and a wrong CVV each get their own, true reason.
-#    - card-service down (no answer in 500 ms, 5xx): issuer-auth answers the
+#    - card-service down (no answer in 500 ms, 5xx): issuer-service answers the
 #      switch at once with 200 + REFUSEE + BANQUE_INDISPONIBLE. The check runs
 #      before any debit, so no money has moved and the switch has nothing to reverse.
 # =============================================================================
@@ -79,9 +79,9 @@ info:
   title: CARTATI — Issuer → Card (internal card check)
   version: 0.1.0
   description: |
-    Provider: card-service (Team C, P6). Consumer: issuer-auth-service (Team C, P5).
+    Provider: card-service (Team C, P6). Consumer: issuer-service (Team C, P5).
     Internal: not exposed through the gateway.
-    card-service must answer in under 500 ms; issuer-auth refuses the payment if it does not.
+    card-service must answer in under 500 ms; issuer-service refuses the payment if it does not.
 
 servers:
   - url: http://localhost:8090   # card-service port when run locally
@@ -97,7 +97,7 @@ paths:
       operationId: verifyCard
       summary: Check that a card can pay (exists, usable, expiry, CVV, virtual-card rules). Read-only.
       description: |
-        Called by issuer-auth-service for every authorization, before any money moves.
+        Called by issuer-service for every authorization, before any money moves.
         Read-only and idempotent. Answers in under 500 ms; past that, the issuer refuses the payment.
       requestBody:
         required: true
@@ -148,7 +148,7 @@ paths:
 components:
   schemas:
 
-    # What issuer-auth SENDS (copied from the switch's AuthorizationRequest)
+    # What issuer-service SENDS (copied from the switch's AuthorizationRequest)
     CardVerificationRequest:
       type: object
       required: [transactionId, pan, expiry, amountMinor]

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cartati/contracts/events/transaction.status.changed.schema.json",
   "title": "Event transaction.status.changed (v1.0)",
-  "$comment": "EXCHANGE: payments (topic, durable). ROUTING KEY: transaction.status.changed. PRODUCER: acquirer-service (Team A, P1), through its outbox_events table, in the same DB transaction as the status change. CONSUMER: merchant-service (Team A, P2), queue merchant-service.transaction.status.changed: fills merchant_transactions. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) one event per status change of acquirer_db.payments. (2) sequence = payments.version after the change; a consumer ignores an event whose sequence is not greater than the one it already stored (RabbitMQ does not guarantee order). (3) refusalCode is present only when status = REFUSEE. (4) REMBOURSEE is never published here: refunds belong to merchant-service, which computes it itself. (5) The envelope (eventId, eventType, schemaVersion, occurredAt) is the same in every CARTATI event.",
+  "$comment": "EXCHANGE: payments (topic, durable). ROUTING KEY: transaction.status.changed. PRODUCER: acquirer-service, module payment (Team A, P1), through its outbox_events table, in the same DB transaction as the status change. CONSUMER: acquirer-service, module merchant (Team A, P2), queue acquirer-service.transaction.status.changed: fills merchant_transactions. Both modules live in the same service (ADR-0004) but still talk through this event, so the merchant module never reads the payment tables. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) one event per status change of acquirer_db.payments. (2) sequence = payments.version after the change; a consumer ignores an event whose sequence is not greater than the one it already stored (RabbitMQ does not guarantee order). (3) refusalCode is present only when status = REFUSEE. (4) REMBOURSEE is never published here: refunds belong to the merchant module, which computes it itself. (5) The envelope (eventId, eventType, schemaVersion, occurredAt) is the same in every CARTATI event.",
   "description": "A payment changed status at the acquiring bank.",
   "type": "object",
   "additionalProperties": false,
@@ -21,7 +21,7 @@
     "refusalCode": { "$ref": "#/$defs/refusalCode", "description": "Only when status = REFUSEE." },
     "authorizationCode": { "type": "string", "description": "Given by the issuer when the payment is AUTORISEE." },
     "amountMinor": { "type": "integer", "minimum": 1, "description": "Amount asked, in cents." },
-    "capturedAmountMinor": { "type": "integer", "minimum": 0, "description": "Amount captured so far, in cents. merchant-service checks refunds against it." },
+    "capturedAmountMinor": { "type": "integer", "minimum": 0, "description": "Amount captured so far, in cents. The merchant module checks refunds against it." },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217, e.g. MAD." },
     "maskedPan": { "$ref": "#/$defs/maskedPan" }
   },

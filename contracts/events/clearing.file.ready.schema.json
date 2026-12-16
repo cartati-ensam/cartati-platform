@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cartati/contracts/events/clearing.file.ready.schema.json",
   "title": "Event clearing.file.ready (v1.0)",
-  "$comment": "EXCHANGE: clearing (topic, durable). ROUTING KEY: clearing.file.ready. PRODUCER: clearing-service (Team B, P4), through its outbox, once the batch of the day is stored. CONSUMER: reconciliation-service (Team C, P7), queue reconciliation-service.clearing.file.ready: downloads the file, then starts the reconciliation run. The event is only a notification: the file itself follows contracts/clearing-file.schema.json and is downloaded, never sent inside the message. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) fileId, transactionCount and totalAmountMinor are equal to the file's fileId, totals.count and totals.amountMinor. (2) sha256 is the hash of the exact bytes served by downloadPath; reconciliation refuses a file whose hash differs. (3) Generating the same date twice gives the same file, so the event may be published again with the same fileId and sha256; reconciliation ignores a fileId it already reconciled (recon_runs.run_date is UNIQUE).",
+  "$comment": "EXCHANGE: clearing (topic, durable). ROUTING KEY: clearing.file.ready. PRODUCER: switch-service, module clearing (Team B, P4), through its outbox, once the batch of the day is stored. CONSUMER: issuer-service, module reconciliation (Team C, P7), queue issuer-service.clearing.file.ready: downloads the file from switch-service, then starts the reconciliation run. The event is only a notification: the file itself follows contracts/clearing-file.schema.json and is downloaded, never sent inside the message. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) fileId, transactionCount and totalAmountMinor are equal to the file's fileId, totals.count and totals.amountMinor. (2) sha256 is the hash of the exact bytes served by downloadPath; reconciliation refuses a file whose hash differs. (3) Generating the same date twice gives the same file, so the event may be published again with the same fileId and sha256; reconciliation ignores a fileId it already reconciled (recon_runs.run_date is UNIQUE).",
   "description": "The end-of-day clearing file is ready to download.",
   "type": "object",
   "additionalProperties": false,
@@ -17,7 +17,7 @@
     "downloadPath": {
       "type": "string",
       "pattern": "^/api/clearing/files/[0-9]{4}-[0-9]{2}-[0-9]{2}$",
-      "description": "Path on clearing-service, e.g. /api/clearing/files/2027-01-15. A path, not a full URL: the consumer finds the host through Eureka."
+      "description": "Path on switch-service (module clearing), e.g. /api/clearing/files/2027-01-15. A path, not a full URL: the consumer finds the host through Eureka."
     },
     "transactionCount": { "type": "integer", "minimum": 0, "description": "= totals.count of the file." },
     "totalAmountMinor": { "type": "integer", "description": "= totals.amountMinor of the file (net, can be negative)." },
