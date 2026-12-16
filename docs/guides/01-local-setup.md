@@ -59,7 +59,7 @@ cartati-platform/
 │   ├── docker-compose.infra.yml     ← infra only: PostgreSQL, RabbitMQ, Zipkin, Prometheus, Grafana
 │   ├── docker-compose.yml           ← the whole system from the GHCR images (shared environment)
 │   ├── .env.example                 ← every variable/password. Copy to .env, never commit .env
-│   └── postgres/init-databases.sh   ← creates the 10 databases and one role per service
+│   └── postgres/init-databases.sh   ← creates the 6 databases and one role per service
 ├── observability/                   ← monitoring config (PM)
 │   ├── prometheus/prometheus.yml    ← which services to scrape for metrics (/actuator/prometheus)
 │   └── grafana/                     ← datasources and dashboards loaded automatically
@@ -104,66 +104,69 @@ The starter is still in package `com.bankati.*`. Renaming it is a Sprint 0 ticke
 
 ### cartati-team-a / -b / -c: one repo per team, same layout
 
+Since ADR-0004, one Spring Boot service can hold **two modules**, one per person. Each module is a
+top-level package with its own layers.
+
 ```
 cartati-team-x/
-├── services/                               ← one folder = one Spring Boot service = one Maven module
-│   └── <name>-service/
+├── backend/                                ← everything Java
+│   ├── pom.xml                             ← parent Maven build: lists the services, pins the versions
+│   ├── mvnw, mvnw.cmd, .mvn/               ← run ./mvnw from backend/
+│   └── <name>-service/                     ← one folder = one Spring Boot service = one Maven module
 │       ├── src/main/java/com/cartati/<name>/
 │       │   ├── <Name>ServiceApplication.java   ← main class (starts Spring)
-│       │   ├── web/         ← REST controllers (your endpoints from the contract)
-│       │   ├── service/     ← business logic, @Transactional
-│       │   ├── domain/      ← JPA entities (your tables from the database PDF)
-│       │   ├── repository/  ← Spring Data repositories
-│       │   ├── dto/         ← request/response objects (generated from the contract after contracts-v1.0)
-│       │   ├── client/      ← calls to other teams (RestClient + timeout + Resilience4j)
-│       │   ├── messaging/   ← RabbitMQ: publish (outbox) and consume (processed_events) events
-│       │   ├── exception/   ← business errors + global handler
-│       │   └── config/      ← beans: RestClient, RabbitMQ, security …
+│       │   ├── shared/              ← configuration used by every module (clock, logging …)
+│       │   └── <module>/            ← one per person (for example payment/ and merchant/)
+│       │       ├── web/         ← REST controllers (your endpoints from the contract)
+│       │       ├── service/     ← business logic, @Transactional. The ONLY package another module may use
+│       │       ├── domain/      ← JPA entities (your tables from the database PDF)
+│       │       ├── repository/  ← Spring Data repositories
+│       │       ├── dto/         ← request/response objects
+│       │       ├── client/      ← calls to other teams (RestClient + timeout + Resilience4j)
+│       │       ├── messaging/   ← RabbitMQ: publish (outbox) and consume (processed_events) events
+│       │       ├── exception/   ← business errors + a handler scoped to the module (basePackages)
+│       │       └── config/      ← beans: RestClient, RabbitMQ, security …
 │       ├── src/main/resources/
-│       │   ├── application.yml          ← port, database, Eureka, Zipkin. Secrets come from env variables
-│       │   └── db/migration/            ← Flyway SQL: V1__baseline.sql exists, you add V2__ with your tables
-│       ├── src/test/java/…              ← tests. The context test starts a real PostgreSQL (Testcontainers)
-│       ├── Dockerfile                   ← builds the service image (used by CI)
+│       │   ├── application.yml          ← port, database, Eureka, Zipkin, flyway.locations. Secrets come from env variables
+│       │   └── db/migration/<module>/   ← Flyway SQL of one module: first module V1–V99, second module V100+
+│       ├── src/test/java/…              ← tests, including ModuleBoundariesTest (ArchUnit). Real PostgreSQL (Testcontainers)
+│       ├── Dockerfile                   ← copies target/app.jar into a JRE image (the jar is built by CI)
 │       └── pom.xml                      ← dependencies of this service
-├── frontend/                ← Angular app (Team A: merchant-web, Team C: cardholder-app). Team B has none
+├── frontend/                ← Team A: merchant-web (Angular), Team C: cardholder-app (Ionic + Angular + Capacitor).
+│                              Not in Docker: hosted on Vercel. Team B has none
 ├── stubs/                   ← fakes of the other teams so you can work alone
 │   ├── docker-compose.stubs.yml         ← starts WireMock
 │   └── <team>/mappings/*.json           ← one file = one fake answer (approved, refused, slow …)
-├── .github/workflows/       ← CI: one file per service + one for the frontend. Runs only when that folder changes
-├── pom.xml                  ← parent Maven build: lists the services, pins the versions
-└── mvnw, .mvn/, README.md, .gitignore, .gitattributes, .editorconfig
+├── .github/workflows/       ← backend.yml: one job per service (matrix) + one file per frontend
+└── README.md, .gitignore, .gitattributes, .editorconfig
 ```
 
-The service folders are empty skeletons on purpose (only `.gitkeep`). You fill them, following the layers above.
 Class names below (`PaymentController` …) are suggestions. The endpoints and fields come from the contracts.
 
 ### Team A: cartati-team-a (merchant + acquiring bank)
 
 ```
 cartati-team-a/
-├── services/
-│   ├── acquirer-service/  (8082, P1)       ← the merchant's bank: receives the payment, asks the switch
-│   │   ├── src/main/java/com/cartati/acquirer/
+├── backend/acquirer-service/  (8082)        ← the merchant's bank, database acquirer_db
+│   ├── src/main/java/com/cartati/acquirer/
+│   │   ├── payment/   (P1 Hanane)           ← receives the payment, asks the switch
 │   │   │   ├── web/         ← POST /payments, GET /payments/{transactionId}, cancel before capture, capture
 │   │   │   ├── service/     ← create the payment (generates transactionId), status changes, 5 s timeout → EN_ATTENTE, polling
-│   │   │   ├── domain/      ← Payment, PaymentStatusHistory, OutboxEvent (tables of acquirer_db)
+│   │   │   ├── domain/      ← Payment, PaymentStatusHistory, OutboxEvent
 │   │   │   ├── client/      ← SwitchClient: calls acquirer-switch.yaml (authorize, status, reversal)
-│   │   │   └── messaging/   ← publishes transaction.status.changed (read by merchant-service)
-│   │   └── src/main/resources/db/migration/   ← V2__: payments, payment_status_history, outbox_events
-│   └── merchant-service/  (8083, P2)       ← the merchant's space: transactions, refunds, statements
-│       ├── src/main/java/com/cartati/merchant/
-│       │   ├── web/         ← merchants, terminals, transactions list, POST refunds, daily statement
-│       │   ├── service/     ← refund rule: refunded + amount ≤ captured (under a version lock), creates refund_id
-│       │   ├── domain/      ← Merchant, Terminal, MerchantTransaction, Refund, DailyStatement
-│       │   ├── client/      ← SwitchClient (/refunds), AcquirerClient (cancel before capture)
-│       │   └── messaging/   ← consumes transaction.status.changed → fills merchant_transactions
-│       └── src/main/resources/db/migration/   ← V2__: merchants, terminals, merchant_transactions, refunds …
+│   │   │   └── messaging/   ← publishes transaction.status.changed (read by the merchant module)
+│   │   └── merchant/  (P2 Mohamed)          ← the merchant's space: transactions, refunds, statements
+│   │       ├── web/         ← merchants, terminals, transactions list, POST refunds, daily statement
+│   │       ├── service/     ← refund rule: refunded + amount ≤ captured (under a version lock), creates refund_id
+│   │       ├── domain/      ← Merchant, Terminal, MerchantTransaction, Refund, DailyStatement
+│   │       └── messaging/   ← consumes transaction.status.changed → fills merchant_transactions
+│   └── src/main/resources/db/migration/payment/ (V1–V99) and merchant/ (V100+)
 ├── frontend/merchant-web/                   ← one Angular app, 3 parts
-│                                              shop + payment page (P1) · terminal: card or QR (P2) · merchant space (P2)
+│                                              shop + payment page (P1 Hanane) · terminal: card or QR, merchant space (P2 Mohamed)
 ├── stubs/
 │   ├── docker-compose.stubs.yml             ← starts a fake switch on http://localhost:9001
-│   └── switch/mappings/                     ← fake switch answers: authorize-approved.json (add refused, slow, OTP …)
-└── .github/workflows/                       ← acquirer-service.yml, merchant-service.yml, frontend-merchant-web.yml
+│   └── switch/mappings/                     ← fake switch answers
+└── .github/workflows/                       ← backend.yml, frontend-merchant-web.yml
 ```
 
 Point `acquirer-service` at the stub (`localhost:9001`) until Team B's switch is ready.
@@ -173,25 +176,27 @@ Point `acquirer-service` at the stub (`localhost:9001`) until Team B's switch is
 
 ```
 cartati-team-b/
-├── services/
-│   ├── switch-service/  (8084, P3)          ← the heart: routes every request from A to the right issuer C
+├── backend/
+│   ├── switch-service/  (8084)              ← the heart, database switch_db
 │   │   ├── src/main/java/com/cartati/switching/   ← "switching", because "switch" is a Java keyword
-│   │   │   ├── web/         ← implements acquirer-switch.yaml: authorizations, status, reversals, refunds
-│   │   │   │                  + POST /api/admin/fault-mode (ENSEIGNANT role only)
-│   │   │   ├── service/     ← BIN routing, journal, idempotency, 3 s timeout → automatic reversal, fault rules
-│   │   │   ├── domain/      ← Issuer, BinRoute, SwitchTransaction (journal), SwitchMessage, Reversal, SwitchRefund, FaultRule
-│   │   │   └── client/      ← IssuerClient (switch-issuer.yaml, Resilience4j), FraudClient, TokenClient
-│   │   └── src/main/resources/db/migration/   ← V2__: tables of switch_db
-│   ├── fraud-service/   (8089, P4)          ← evaluates each payment: ALLOW / DENY + reason
-│   │   └── …/fraud/         ← rules (frequency, amount, country) on pan_hash; tables of fraud_db
-│   ├── token-service/   (8086, P4)          ← mobile wallet (bonus): token → real card, anti-replay cryptogram
-│   │   └── …/token/         ← tokens (encrypted PAN), cryptograms UNIQUE(token, nonce); tables of token_db
-│   └── clearing-service/ (8085, P4)         ← end of day: builds the clearing file from the switch journal
-│       └── …/clearing/      ← batch per date, clearing items, publishes clearing.file.ready, download endpoint
+│   │   │   ├── routing/   (P3 Azar)         ← routes every request from A to the right issuer C
+│   │   │   │   ├── web/         ← implements acquirer-switch.yaml: authorizations, status, reversals, refunds
+│   │   │   │   │                  + POST /api/admin/fault-mode (ENSEIGNANT role only)
+│   │   │   │   ├── service/     ← BIN routing, journal, idempotency, 3 s timeout → automatic reversal, fault rules
+│   │   │   │   ├── domain/      ← Issuer, BinRoute, SwitchTransaction (journal), Reversal, SwitchRefund, FaultRule
+│   │   │   │   └── client/      ← IssuerClient (switch-issuer.yaml, Resilience4j), FraudClient
+│   │   │   └── clearing/  (P4 Safia)        ← end of day: builds the clearing file from the journal
+│   │   │                                      batch per date, items, publishes clearing.file.ready, download endpoint
+│   │   └── src/main/resources/db/migration/routing/ (V1–V99) and clearing/ (V100+)
+│   └── fraud-service/   (8089)              ← database fraud_db
+│       ├── src/main/java/com/cartati/fraud/
+│       │   ├── detection/ (P4 Safia)        ← evaluates each payment: ALLOW / DENY + reason (rules on pan_hash)
+│       │   └── token/     (P4 Safia, bonus) ← mobile wallet: token → real card, cryptograms UNIQUE(token, nonce)
+│       └── src/main/resources/db/migration/detection/ (V1–V99) and token/ (V100+)
 ├── stubs/
 │   ├── docker-compose.stubs.yml             ← starts a fake issuer on http://localhost:9002
-│   └── issuer/mappings/                     ← fake issuer answers: authorize-approved.json (add refused, slow …)
-└── .github/workflows/                       ← one file per service (4 files)
+│   └── issuer/mappings/                     ← fake issuer answers
+└── .github/workflows/                       ← backend.yml
 ```
 
 No `frontend/` folder: the small fault-mode admin page and journal view (Sprint 2) can be added as `frontend/switch-admin`, if the team wants.
@@ -201,66 +206,65 @@ No `frontend/` folder: the small fault-mode admin page and journal view (Sprint 
 
 ```
 cartati-team-c/
-├── services/
-│   ├── issuer-auth-service/  (8087, P5)     ← the cardholder's bank: accepts or refuses, holds the money
+├── backend/
+│   ├── issuer-service/  (8087)              ← the cardholder's bank, database issuer_db
 │   │   ├── src/main/java/com/cartati/issuer/
-│   │   │   ├── web/         ← implements switch-issuer.yaml: authorizations, OTP resubmit, reversals, refunds, top-ups
-│   │   │   ├── service/     ← decision: card OK + balance + limits, then debit, in ONE locked transaction; OTP; reversals
-│   │   │   ├── domain/      ← Account, Authorization, LedgerEntry, OtpChallenge, DailySpend, Topup, CardSnapshot
-│   │   │   ├── client/      ← CardClient: live card check (status, CVV, expiry) for each authorization
-│   │   │   └── messaging/   ← consumes card.status.changed → card_snapshots (limits); publishes card.operation.recorded
-│   │   └── src/main/resources/db/migration/   ← V2__: tables of issuer_db
-│   ├── card-service/  (8090, P6)            ← the cards: issue, block, limits, virtual and prepaid cards
-│   │   ├── src/main/java/com/cartati/card/
-│   │   │   ├── web/         ← cards for the cardholder app + internal card-check endpoint for issuer-auth
-│   │   │   ├── service/     ← Luhn number, CVV (stored as cvv_hmac), expiry, opposition, virtual card rules
-│   │   │   ├── domain/      ← CardHolder, Card, CardLimit, VirtualCard, PrepaidCard, WalletProvision …
-│   │   │   └── messaging/   ← publishes card.status.changed, consumes card.operation.recorded (card history)
-│   │   └── src/main/resources/db/migration/   ← V2__: tables of card_db
-│   └── reconciliation-service/  (8088, P7)  ← evening: compares the clearing file with the issuer's ledger
-│       ├── src/main/java/com/cartati/reconciliation/
-│       │   ├── messaging/   ← consumes clearing.file.ready, then downloads the file
-│       │   ├── service/     ← batch: match on (operation_id, type) → missing on one side, amount mismatch
-│       │   └── web/         ← discrepancy report
-│       └── src/main/resources/db/migration/   ← V2__: recon_runs, clearing_records, issuer_records, discrepancies
-├── frontend/cardholder-app/                 ← Angular + Ionic/Capacitor (mobile) (P6): login, balance, operations,
+│   │   │   ├── authorization/  (P5 Btissam) ← accepts or refuses, holds the money
+│   │   │   │   ├── web/         ← implements switch-issuer.yaml: authorizations, OTP resubmit, reversals, refunds, top-ups
+│   │   │   │   ├── service/     ← decision: card OK + balance + limits, then debit, in ONE locked transaction; OTP; reversals
+│   │   │   │   ├── domain/      ← Account, Authorization, LedgerEntry, OtpChallenge, DailySpend, Topup, CardSnapshot
+│   │   │   │   ├── client/      ← CardClient: live card check (status, CVV, expiry) for each authorization
+│   │   │   │   └── messaging/   ← consumes card.status.changed → card_snapshots (limits); publishes card.operation.recorded
+│   │   │   └── reconciliation/ (P7 Mouad)   ← evening: compares the clearing file with the issuer's ledger
+│   │   │                                      consumes clearing.file.ready, matches on (operation_id, type), discrepancy report
+│   │   └── src/main/resources/db/migration/authorization/ (V1–V99) and reconciliation/ (V100+)
+│   └── card-service/  (8090, P6 Soufiane)   ← the cards, database card_db. Kept alone: it holds the encrypted PAN
+│       ├── src/main/java/com/cartati/card/
+│       │   ├── web/         ← cards for the cardholder app + internal card-check endpoint for issuer-service
+│       │   ├── service/     ← Luhn number, CVV (stored as cvv_hmac), expiry, opposition, virtual card rules
+│       │   ├── domain/      ← CardHolder, Card, CardLimit, VirtualCard, PrepaidCard …
+│       │   └── messaging/   ← publishes card.status.changed, consumes card.operation.recorded (card history)
+│       └── src/main/resources/db/migration/
+├── frontend/cardholder-app/                 ← Ionic + Angular + Capacitor (P6 Soufiane): login, balance, operations,
 │                                              block a card, limits, virtual card, OTP page, wallet QR (bonus)
-├── stubs/clearing-file/                     ← sample-clearing-2027-01-15.json: a fake clearing file to test reconciliation
-└── .github/workflows/                       ← one file per service + frontend-cardholder-app.yml
+├── stubs/clearing-file/                     ← a fake clearing file to test reconciliation
+└── .github/workflows/                       ← backend.yml + frontend-cardholder-app.yml
 ```
 
 **Rule:** the issuer answers in under 2 s. Check the balance and debit in one transaction (`version` or `FOR UPDATE`), so there's never a double debit.
-P7 also works in `cartati-platform/services/` (user-service, gateway) and creates `cartati-common`.
+P7 Mouad also works in `cartati-platform/services/` (user-service, gateway) and `cartati-platform/libs/cartati-common`.
 
 ## Who works where
 
 | Person | Repo | Folder |
 |---|---|---|
-| P1 Acquirer | cartati-team-a | `services/acquirer-service` (8082), `frontend/merchant-web` (shop) |
-| P2 Merchant | cartati-team-a | `services/merchant-service` (8083), `frontend/merchant-web` (terminal, merchant space) |
-| P3 Switch | cartati-team-b | `services/switch-service` (8084) |
-| P4 Switch security | cartati-team-b | `services/fraud-service` (8089), `token-service` (8086), `clearing-service` (8085) |
-| P5 Issuer | cartati-team-c | `services/issuer-auth-service` (8087) |
-| P6 Cards | cartati-team-c | `services/card-service` (8090), `frontend/cardholder-app` |
-| P7 Foundation | cartati-platform + cartati-team-c | `services/user-service`, `gateway-service`, `cartati-common` (to create in Sprint 0); `services/reconciliation-service` (8088) |
-| PM | cartati-platform | `deploy/`, `observability/`, review of every workflow |
+| P1 Hanane | cartati-team-a | `backend/acquirer-service` (8082), module `payment`; `frontend/merchant-web` (shop) |
+| P2 Mohamed | cartati-team-a | `backend/acquirer-service` (8082), module `merchant`; `frontend/merchant-web` (terminal, merchant space) |
+| P3 Azar | cartati-team-b | `backend/switch-service` (8084), module `routing` |
+| P4 Safia | cartati-team-b | `backend/switch-service`, module `clearing`; `backend/fraud-service` (8089), modules `detection` and `token` |
+| P5 Btissam | cartati-team-c | `backend/issuer-service` (8087), module `authorization` |
+| P6 Soufiane | cartati-team-c | `backend/card-service` (8090), `frontend/cardholder-app` |
+| P7 Mouad | cartati-platform + cartati-team-c | `services/user-service`, `gateway-service`, `libs/cartati-common`; `backend/issuer-service`, module `reconciliation` |
+| PM (Soufiane) | cartati-platform | `deploy/`, `observability/`, review of every workflow |
 
 Every team changes `contracts/` together during the contracts workshop.
 
 ## Run locally
 
 ```bash
-# 1. Shared infra (PostgreSQL with one DB per service, RabbitMQ, Zipkin, Prometheus, Grafana)
+# 1. Shared infra (PostgreSQL with one DB per service, RabbitMQ, Zipkin)
 cd cartati-platform/deploy
 cp .env.example .env                    # keep change-me locally; never commit .env
 docker compose -f docker-compose.infra.yml up -d
+# add --profile observability to also start Prometheus and Grafana
 
 # 2. Fakes of the other teams (Team A: switch on 9001, Team B: issuer on 9002)
 cd ../../cartati-team-b
 docker compose -f stubs/docker-compose.stubs.yml up -d
 
 # 3. Your service
-./mvnw -pl services/switch-service spring-boot:run
+cd backend
+./mvnw -pl switch-service spring-boot:run
 
 # 4. Tests (Docker must be running)
 ./mvnw verify

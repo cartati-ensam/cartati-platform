@@ -1,6 +1,8 @@
 # Infrastructure only — used locally by every team and by the full stack.
 # Every container has a healthcheck and restart: unless-stopped (CFL-53).
 # The label autoheal=true lets the autoheal container of docker-compose.yml restart it when it is unhealthy.
+# Prometheus and Grafana only start with --profile observability (ADR-0004: they are not needed to pay, and
+# they cost memory). Zipkin always runs: following a payment by its transactionId is required.
 name: cartati-infra
 
 services:
@@ -44,6 +46,7 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.54.1
+    profiles: [observability]
     labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     volumes:
       - ../observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
@@ -58,6 +61,7 @@ services:
 
   grafana:
     image: grafana/grafana:11.2.0
+    profiles: [observability]
     labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}

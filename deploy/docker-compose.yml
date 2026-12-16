@@ -2,13 +2,38 @@
 # Uses IMAGES published by each repo's CI (never build: across repos).
 # Run: docker compose --env-file .env up -d   (from deploy/). How-to: deploy/README.md
 #
+# 8 services (ADR-0004): discovery, gateway, user (platform) · acquirer (A) · switch, fraud (B) · issuer, card (C).
 # Ports: the gateway (8080) is the API entry for clients. Each business service is ALSO published on
 # 127.0.0.1 only (this machine, not the network), for Swagger and the demo until the gateway routes it
 # (CFL-60). The list of every port is in deploy/README.md.
+#
+# Health checks: every image declares its own HEALTHCHECK (in its Dockerfile), so "service_healthy"
+# below works without repeating it here.
 name: cartati
 
 include:
   - docker-compose.infra.yml
+
+# What every Spring Boot service shares. Memory: each container is capped at 512 MB and the JVM takes
+# 75% of it for the heap (-XX:MaxRAMPercentage=75 in the Dockerfiles): 8 services stay under ~4 GB.
+x-service: &service
+  restart: unless-stopped
+  labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
+  mem_limit: 512m
+
+x-env: &env
+  EUREKA_URL: http://discovery-service:8761/eureka
+  ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+
+x-rabbit-env: &rabbit-env
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
+  SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+
+x-needs-db-and-rabbit: &needs-db-and-rabbit
+  discovery-service: { condition: service_healthy }
+  postgres: { condition: service_healthy }
+  rabbitmq: { condition: service_healthy }
 
 services:
   # Restarts any CARTATI container that is "unhealthy" (running but its healthcheck fails, e.g. a frozen
@@ -26,45 +51,31 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
 
+  # ---- Platform -------------------------------------------------------------------------------------
+
   discovery-service:
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/discovery-service:${TAG_DISCOVERY:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["8761:8761"]
     environment:
       SPRING_PROFILES_ACTIVE: default
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8761/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
 
   gateway-service:
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/gateway-service:${TAG_GATEWAY:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["8080:8080"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: *env
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}   # same key in gateway and user-service (CFL-58)
     depends_on:
       discovery-service: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
 
   user-service:
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8081:8081"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: *env
       DB_HOST: postgres
       DB_USERNAME: users
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
@@ -74,231 +85,69 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
 
-  acquirer-service:
+  # ---- Team A: the merchant's bank ------------------------------------------------------------------
+
+  acquirer-service:   # modules: payment (P1 Hanane), merchant (P2 Mohamed)
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/acquirer-service:${TAG_ACQUIRER:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8082:8082"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: [*env, *rabbit-env]
       DB_HOST: postgres
       DB_USERNAME: acquirer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8082/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
+    depends_on: *needs-db-and-rabbit
 
-  merchant-service:
-    image: ghcr.io/${GHCR_OWNER}/merchant-service:${TAG_MERCHANT:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
-    ports: ["127.0.0.1:8083:8083"]
-    environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
-      DB_HOST: postgres
-      DB_USERNAME: merchant
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8083/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
+  # ---- Team B: the interbank switch -----------------------------------------------------------------
 
-  switch-service:
+  switch-service:   # modules: routing (P3 Azar), clearing (P4 Safia)
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/switch-service:${TAG_SWITCH:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8084:8084"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: [*env, *rabbit-env]
       DB_HOST: postgres
       DB_USERNAME: switch
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8084/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
+    depends_on: *needs-db-and-rabbit
 
-  clearing-service:
-    image: ghcr.io/${GHCR_OWNER}/clearing-service:${TAG_CLEARING:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
-    ports: ["127.0.0.1:8085:8085"]
-    environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
-      DB_HOST: postgres
-      DB_USERNAME: clearing
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8085/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
-
-  token-service:   # wallet tokenization: bonus, Sprint 3. Started only with --profile wallet
-    image: ghcr.io/${GHCR_OWNER}/token-service:${TAG_TOKEN:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
-    profiles: [wallet]
-    ports: ["127.0.0.1:8086:8086"]
-    environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
-      DB_HOST: postgres
-      DB_USERNAME: token
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8086/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
-
-  fraud-service:
+  fraud-service:   # modules: detection (P4 Safia), token (P4 Safia, bonus)
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/fraud-service:${TAG_FRAUD:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8089:8089"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: *env
       DB_HOST: postgres
       DB_USERNAME: fraud
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8089/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
 
-  issuer-auth-service:
-    image: ghcr.io/${GHCR_OWNER}/issuer-auth-service:${TAG_ISSUER_AUTH:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
+  # ---- Team C: the cardholder's bank ----------------------------------------------------------------
+
+  issuer-service:   # modules: authorization (P5 Btissam), reconciliation (P7 Mouad)
+    <<: *service
+    image: ghcr.io/${GHCR_OWNER}/issuer-service:${TAG_ISSUER:-latest}
     ports: ["127.0.0.1:8087:8087"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: [*env, *rabbit-env]
       DB_HOST: postgres
       DB_USERNAME: issuer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env}   # HMAC key of the one-time codes (CFL-81)
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8087/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
+    depends_on: *needs-db-and-rabbit
 
-  card-service:
+  card-service:   # P6 Soufiane. Kept apart on purpose: it isolates the card numbers
+    <<: *service
     image: ghcr.io/${GHCR_OWNER}/card-service:${TAG_CARD:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:8090:8090"]
     environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+      <<: [*env, *rabbit-env]
       DB_HOST: postgres
       DB_USERNAME: card
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       CARD_PAN_KEY: ${CARD_PAN_KEY:?set CARD_PAN_KEY in .env}     # AES-256 key of the card numbers
       CARD_HMAC_KEY: ${CARD_HMAC_KEY:?set CARD_HMAC_KEY in .env}   # HMAC key of pan_hash and cvv_hmac
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
-
-  reconciliation-service:
-    image: ghcr.io/${GHCR_OWNER}/reconciliation-service:${TAG_RECONCILIATION:-latest}
-    labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
-    ports: ["127.0.0.1:8088:8088"]
-    environment:
-      EUREKA_URL: http://discovery-service:8761/eureka
-      ZIPKIN_URL: http://zipkin:9411/api/v2/spans
-      DB_HOST: postgres
-      DB_USERNAME: recon
-      DB_PASSWORD: ${SERVICE_DB_PASSWORD}
-      SPRING_RABBITMQ_HOST: rabbitmq
-      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER}
-      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    depends_on:
-      discovery-service: { condition: service_healthy }
-      postgres: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8088/actuator/health/liveness || exit 1"]
-      interval: 15s
-      timeout: 3s
-      start_period: 60s
-      retries: 5
-    restart: unless-stopped
+    depends_on: *needs-db-and-rabbit

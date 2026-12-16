@@ -16,12 +16,12 @@ Endpoints marked *(workshop)* are not in the contracts yet: they are decided at 
        ┌─────────────────────┼──────────────────────────────┐
        ▼                     ▼                              ▼
   TEAM A                  TEAM B                         TEAM C
-  acquirer 8082 ──REST──▶ switch 8084 ──REST──▶ issuer-auth 8087 ──REST──▶ card 8090
-  merchant 8083 ──REST──▶   │  ├─▶ fraud 8089                │
-                            │  ├─▶ token 8086                │
-                            │  └── journal                   │
-                            ▼                                ▼
-                       clearing 8085 ──file──────────▶ reconciliation 8088
+  acquirer 8082           switch 8084             issuer 8087
+  ├ payment ──REST──────▶ ├ routing ──REST──────▶ ├ authorization ──REST──▶ card 8090
+  └ merchant ──REST─────▶ │   └─▶ fraud 8089       │
+    (refunds)             │      ├ detection      │
+                          │      └ token          │
+                          └ clearing ──file──────▶ └ reconciliation
                                     (evening)
 
   discovery-service 8761: every service registers here (Eureka)
@@ -38,33 +38,33 @@ Endpoints marked *(workshop)* are not in the contracts yet: they are decided at 
 | `gateway-service` | 8080 | none | Single entry point for the frontends. Validates the JWT, removes any incoming `X-User-Id` and sets it from the token, adds `X-Correlation-Id`, starts the trace |
 | `user-service` | 8081 | `users_db` | Users and roles (today ADMIN, AGENT, CLIENT; MERCHANT and ENSEIGNANT to add). Login by phone. Issues the JWT (valid 30 min, see `services/README.md`) and blocks after 5 failed logins |
 
-### cartati-team-a/services: merchant + acquiring bank
+### cartati-team-a/backend: merchant + acquiring bank
 
 | Service | Port | Owner | DB | What it does |
 |---|---|---|---|---|
-| `acquirer-service` | 8082 | P1 | `acquirer_db` | The merchant's bank. Creates each payment with a new `transactionId` (UUID), sends it to the switch, stores the status. No answer within 5 s → `EN_ATTENTE`, then asks again later. Cancel before capture, capture. Publishes `transaction.status.changed` |
-| `merchant-service` | 8083 | P2 | `merchant_db` | The merchant's space. Merchants and terminals; transaction list built from `transaction.status.changed`. **The only service that starts refunds**: creates a `refundId` and checks refunded + amount ≤ captured. Daily statements |
+| `acquirer-service` · module `payment` | 8082 | P1 Hanane | `acquirer_db` | The merchant's bank. Creates each payment with a new `transactionId` (UUID), sends it to the switch, stores the status. No answer within 5 s → `EN_ATTENTE`, then asks again later. Cancel before capture, capture. Publishes `transaction.status.changed` |
+| `acquirer-service` · module `merchant` | 8082 | P2 Mohamed | `acquirer_db` | The merchant's space. Merchants and terminals; transaction list built from `transaction.status.changed`. **The only module that starts refunds**: creates a `refundId` and checks refunded + amount ≤ captured. Daily statements |
 
-Frontend `merchant-web`: the shop and payment page (P1), the terminal for card or QR (P2), the merchant space (P2).
+Frontend `merchant-web`: the shop and payment page (P1 Hanane), the terminal for card or QR (P2 Mohamed), the merchant space (P2 Mohamed).
 
-### cartati-team-b/services: interbank switch
-
-| Service | Port | Owner | DB | What it does |
-|---|---|---|---|---|
-| `switch-service` | 8084 | P3 | `switch_db` | The hub. Finds the issuer from the card's BIN (first digits), asks fraud, forwards to the issuer, writes every message to the **journal**. Waits for the issuer 3 s at most, then sends a **reversal** (only the switch decides reversals). Forwards refunds. Fault mode for the teacher |
-| `fraud-service` | 8089 | P4 | `fraud_db` | Evaluates each payment: abnormal frequency, unusual amount, inconsistent country → `ALLOW` or `DENY` + reason. Works on `pan_hash`, never the card number |
-| `token-service` | 8086 | P4 | `token_db` | Mobile wallet (bonus). Swaps a token for the real card number, checks the cryptogram is used only once (anti-replay) |
-| `clearing-service` | 8085 | P4 | `clearing_db` | End of day. Reads the switch journal and builds the **clearing file** (captures + refunds per issuer), publishes `clearing.file.ready`, serves the file for download |
-
-### cartati-team-c/services: issuing bank
+### cartati-team-b/backend: interbank switch
 
 | Service | Port | Owner | DB | What it does |
 |---|---|---|---|---|
-| `issuer-auth-service` | 8087 | P5 | `issuer_db` | The cardholder's bank, and the only one that **holds the money**. Decides each authorization: card OK (asked live from card-service) + balance + limits, then debits, **in one locked transaction**. OTP, reversals, refunds (credit), top-ups for prepaid cards. Publishes `card.operation.recorded` |
-| `card-service` | 8090 | P6 | `card_db` | The cards. Issues them (Luhn number, CVV stored as HMAC, expiry), limits, blocking/opposition, virtual cards, prepaid cards. Answers the issuer's **live card-check**. Publishes `card.status.changed`; builds the card history from `card.operation.recorded` |
-| `reconciliation-service` | 8088 | P7 | `recon_db` | Evening. Takes the clearing file and compares it line by line with the issuer's ledger → report of missing transactions and amount mismatches |
+| `switch-service` · module `routing` | 8084 | P3 Azar | `switch_db` | The hub. Finds the issuer from the card's BIN (first digits), asks fraud, forwards to the issuer, writes every message to the **journal**. Waits for the issuer 3 s at most, then sends a **reversal** (only the switch decides reversals). Forwards refunds. Fault mode for the teacher |
+| `fraud-service` · module `detection` | 8089 | P4 Safia | `fraud_db` | Evaluates each payment: abnormal frequency, unusual amount, inconsistent country → `ALLOW` or `DENY` + reason. Works on `pan_hash`, never the card number |
+| `fraud-service` · module `token` | 8089 | P4 Safia | `fraud_db` | Mobile wallet (bonus). Swaps a token for the real card number, checks the cryptogram is used only once (anti-replay) |
+| `switch-service` · module `clearing` | 8084 | P4 Safia | `switch_db` | End of day. Reads the switch journal and builds the **clearing file** (captures + refunds per issuer), publishes `clearing.file.ready`, serves the file for download |
 
-Frontend `cardholder-app` (P6): login, balance, operations, block a card, limits, virtual card, OTP entry, wallet (Ionic mobile).
+### cartati-team-c/backend: issuing bank
+
+| Service | Port | Owner | DB | What it does |
+|---|---|---|---|---|
+| `issuer-service` · module `authorization` | 8087 | P5 Btissam | `issuer_db` | The cardholder's bank, and the only one that **holds the money**. Decides each authorization: card OK (asked live from card-service) + balance + limits, then debits, **in one locked transaction**. OTP, reversals, refunds (credit), top-ups for prepaid cards. Publishes `card.operation.recorded` |
+| `card-service` | 8090 | P6 Soufiane | `card_db` | The cards. Issues them (Luhn number, CVV stored as HMAC, expiry), limits, blocking/opposition, virtual cards, prepaid cards. Answers the issuer's **live card-check**. Publishes `card.status.changed`; builds the card history from `card.operation.recorded` |
+| `issuer-service` · module `reconciliation` | 8087 | P7 Mouad | `issuer_db` | Evening. Takes the clearing file and compares it line by line with the issuer's ledger → report of missing transactions and amount mismatches |
+
+Frontend `cardholder-app` (P6 Soufiane): login, balance, operations, block a card, limits, virtual card, OTP entry, wallet (Ionic mobile).
 
 ## How services talk
 
@@ -74,7 +74,7 @@ Frontend `cardholder-app` (P6): login, balance, operations, block a card, limits
 | **RabbitMQ event, asynchronous** | inform others, no answer needed | `transaction.status.changed`, `card.status.changed`, `card.operation.recorded`, `clearing.file.ready` (schemas in `contracts/events/`) |
 | **File** | once a day | clearing file B → C |
 
-Two IDs follow the money everywhere: **`transactionId`** (created by acquirer-service, the same in every service and every log line) and **`refundId`** (created by merchant-service, one per refund).
+Two IDs follow the money everywhere: **`transactionId`** (created by acquirer-service, the same in every service and every log line) and **`refundId`** (created by the merchant module, one per refund).
 
 ## Business flows
 
@@ -100,7 +100,7 @@ sequenceDiagram
     participant A as acquirer (A)
     participant S as switch (B)
     participant Fr as fraud (B)
-    participant I as issuer-auth (C)
+    participant I as issuer (C)
     participant C as card (C)
     A->>A: create payment, transactionId = UUID, status EN_ATTENTE
     A->>S: POST /authorizations (transactionId, card, amountMinor)
@@ -129,8 +129,8 @@ The same path refuses a payment: `REFUSEE` + a refusal code, decided by whoever 
 |---|---|
 | `SUSPICION_FRAUDE` | switch (fraud-service said DENY) |
 | `BANQUE_INDISPONIBLE` | switch (issuer too slow or down) |
-| `CARTE_BLOQUEE`, `CARTE_EXPIREE` | issuer-auth, from card-service's answer |
-| `SOLDE_INSUFFISANT`, `PLAFOND_DEPASSE`, `OTP_INVALIDE` | issuer-auth |
+| `CARTE_BLOQUEE`, `CARTE_EXPIREE` | issuer, from card-service's answer |
+| `SOLDE_INSUFFISANT`, `PLAFOND_DEPASSE`, `OTP_INVALIDE` | issuer |
 
 ### 3. Timeout and automatic reversal (Sprint 2)
 
@@ -138,7 +138,7 @@ The same path refuses a payment: `REFUSEE` + a refusal code, decided by whoever 
 sequenceDiagram
     participant A as acquirer
     participant S as switch
-    participant I as issuer-auth
+    participant I as issuer
     A->>S: POST /authorizations
     S->>I: POST /authorizations
     Note over I: slow: debits after 3 s
@@ -166,7 +166,7 @@ Every service stores the `transactionId` with `UNIQUE`. When the same request ar
 sequenceDiagram
     participant M as merchant (A)
     participant S as switch (B)
-    participant I as issuer-auth (C)
+    participant I as issuer (C)
     M->>M: lock merchant_transaction (version), check refunded + amount ≤ captured
     M->>M: create refundId (UUID)
     M->>S: POST /refunds (refundId, transactionId, amount) (workshop)
@@ -179,11 +179,11 @@ sequenceDiagram
 
 ### 7. Block a card
 
-The cardholder app calls card-service, and the card goes `BLOCKED` at once. The issuer asks card-service **live** for every authorization, so the next payment is refused (`CARTE_BLOQUEE`). card-service also publishes `card.status.changed`, which issuer-auth uses only to update its cached **limits**.
+The cardholder app calls card-service, and the card goes `BLOCKED` at once. The issuer asks card-service **live** for every authorization, so the next payment is refused (`CARTE_BLOQUEE`). card-service also publishes `card.status.changed`, which issuer uses only to update its cached **limits**.
 
 ### 8. Prepaid and virtual cards (Sprint 2, recommended)
 
-- **Prepaid:** a top-up credits the card's own account (issuer-auth `topups`, idempotent). It has **no overdraft**, and its limit depends on the identification level. A top-up and a payment at the same time must leave a correct balance (lock).
+- **Prepaid:** a top-up credits the card's own account (issuer `topups`, idempotent). It has **no overdraft**, and its limit depends on the identification level. A top-up and a payment at the same time must leave a correct balance (lock).
 - **Virtual:** created from the cardholder app by card-service. It is single use or valid a few hours, with a maximum amount and optionally one merchant. The live card-check refuses it once it's expired or used.
 
 ### 9. End of day: clearing, then reconciliation (Sprint 3)
@@ -193,7 +193,7 @@ sequenceDiagram
     participant S as switch journal
     participant Cl as clearing (B)
     participant R as reconciliation (C)
-    participant I as issuer-auth (C)
+    participant I as issuer (C)
     Cl->>S: read the day's captures and refunds
     Cl->>Cl: build the clearing file (one per date; asking twice = same file)
     Cl--)R: event clearing.file.ready
@@ -207,7 +207,7 @@ sequenceDiagram
 
 ### 10. Mobile wallet (Sprint 3, bonus)
 
-The cardholder app asks card-service to add a card. token-service creates a **token**, and the phone stores only the token. The terminal (A) reads the wallet's QR code, which holds the token and a single-use cryptogram. The switch asks token-service for the real card number; a cryptogram seen twice is **refused** (replay).
+The cardholder app asks card-service to add a card. The token module creates a **token**, and the phone stores only the token. The terminal (A) reads the wallet's QR code, which holds the token and a single-use cryptogram. The switch asks the token module for the real card number; a cryptogram seen twice is **refused** (replay).
 
 ### 11. Fault mode (for the teacher, Sprint 2)
 

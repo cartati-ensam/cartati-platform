@@ -6,14 +6,14 @@ integration machine is the project manager's PC. Every team can run the same thi
 
 | File | What it starts |
 |---|---|
-| `docker-compose.infra.yml` | Infrastructure only: PostgreSQL (one database per service), RabbitMQ, Zipkin, Prometheus, Grafana. For a team that runs its own services from its IDE. |
-| `docker-compose.yml` | The whole system: the infrastructure above **plus** the 12 services, from their GHCR images. Never builds anything. |
+| `docker-compose.infra.yml` | Infrastructure only: PostgreSQL (one database per service), RabbitMQ, Zipkin, plus Prometheus and Grafana with `--profile observability`. For a team that runs its own services from its IDE. |
+| `docker-compose.yml` | The whole system: the infrastructure above **plus** the 8 services, from their GHCR images. Never builds anything. Each service is capped at 512 MB. |
 | `.env.example` | Every setting and secret. Copy it to `.env` (never committed). |
-| `postgres/init-databases.sh` | Creates the 10 databases and their roles at the first start of PostgreSQL. |
+| `postgres/init-databases.sh` | Creates the 6 databases and their roles at the first start of PostgreSQL. |
 
 ## 1. Prerequisites (once)
 
-- **Docker Desktop** running, with at least **8 GB of memory** for Docker (Settings → Resources).
+- **Docker Desktop** running, with at least **6 GB of memory** for Docker (Settings → Resources).
 - **Access to the images on GHCR.** Two cases:
   - the org's packages are **public**: nothing to do;
   - they are **private** (`docker pull` answers `unauthorized`): log in once with a GitHub personal
@@ -41,7 +41,7 @@ Edit `.env`:
      $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
      ```
    Keep these two keys: if they change, the cards already issued can no longer be read or found.
-3. Generate the issuer-auth-service key of the one-time codes the same way (issuer-auth-service
+3. Generate the issuer-service key of the one-time codes the same way (issuer-service
    refuses to start without it) and paste it into `OTP_HMAC_SECRET`. Changing it later only
    invalidates the codes waiting to be typed (5 minutes at most).
 4. Generate the JWT signing key the same way and paste it into `JWT_SECRET` (shared by user-service
@@ -72,24 +72,22 @@ Every line must show `healthy`. Then open:
 | Gateway (entry for clients) | http://localhost:8080 |
 | RabbitMQ console (user and password from `.env`) | http://localhost:15672 |
 | Zipkin: traces | http://localhost:9411 |
-| Prometheus: metrics | http://localhost:9090 |
-| Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`) | http://localhost:3000 |
+| Prometheus: metrics (only with `--profile observability`) | http://localhost:9090 |
+| Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`, only with `--profile observability`) | http://localhost:3000 |
 
 Each business service is also published **on this machine only** (127.0.0.1), for Swagger
 (`/swagger-ui.html`) and the demo, until the gateway routes it (CFL-60):
 
-| Service | Port | Team |
-|---|---|---|
-| user-service | 8081 | platform (P7) |
-| acquirer-service | 8082 | A (P1) |
-| merchant-service | 8083 | A (P2) |
-| switch-service | 8084 | B (P3) |
-| clearing-service | 8085 | B (P4) |
-| token-service | 8086 | B (P4), only with `--profile wallet` |
-| issuer-auth-service | 8087 | C (P5) |
-| reconciliation-service | 8088 | C (P7) |
-| fraud-service | 8089 | B (P4) |
-| card-service | 8090 | C (P6) |
+| Service | Port | Team | Modules (owner) |
+|---|---|---|---|
+| user-service | 8081 | platform | (P7 Mouad) |
+| acquirer-service | 8082 | A | `payment` (P1 Hanane), `merchant` (P2 Mohamed) |
+| switch-service | 8084 | B | `routing` (P3 Azar), `clearing` (P4 Safia) |
+| fraud-service | 8089 | B | `detection` (P4 Safia), `token` (P4 Safia, bonus) |
+| issuer-service | 8087 | C | `authorization` (P5 Btissam), `reconciliation` (P7 Mouad) |
+| card-service | 8090 | C | (P6 Soufiane) |
+
+Ports 8083, 8085, 8086 and 8088 are free since the services were merged (ADR-0004).
 
 ### Find a payment in Zipkin
 
@@ -110,7 +108,7 @@ A service that is missing from the trace has not applied the tracing rule yet
 | Logs of one service | `docker compose --env-file .env logs -f card-service` |
 | Take the new images after merges | `docker compose --env-file .env pull` then `docker compose --env-file .env up -d` |
 | Restart one service | `docker compose --env-file .env restart card-service` |
-| Also start token-service (wallet, bonus) | `docker compose --env-file .env --profile wallet up -d` |
+| Also start Prometheus and Grafana | `docker compose --env-file .env --profile observability up -d` |
 | Stop everything, **keep** the data | `docker compose --env-file .env down` |
 | Stop everything and **delete all data** | `docker compose --env-file .env down -v` (the databases are recreated empty at the next start) |
 

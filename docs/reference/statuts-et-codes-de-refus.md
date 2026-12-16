@@ -40,18 +40,18 @@ stateDiagram-v2
 | De | Vers | Déclencheur | Décidé par |
 |---|---|---|---|
 | — | `EN_ATTENTE` | Le client paie, création du `transactionId` (UUID) | acquirer-service (A) |
-| `EN_ATTENTE` | `OTP_REQUIRED` | L'émetteur exige une authentification forte | issuer-auth-service (C) |
-| `EN_ATTENTE` | `AUTORISEE` | Carte OK + solde + plafonds, débit en une transaction | issuer-auth-service (C) |
+| `EN_ATTENTE` | `OTP_REQUIRED` | L'émetteur exige une authentification forte | issuer-service (C) |
+| `EN_ATTENTE` | `AUTORISEE` | Carte OK + solde + plafonds, débit en une transaction | issuer-service (C) |
 | `EN_ATTENTE` | `REFUSEE` | Fraude ou banque indisponible | switch-service (B) |
-| `EN_ATTENTE` | `REFUSEE` | Carte bloquée/expirée, solde, plafond | issuer-auth-service (C) |
+| `EN_ATTENTE` | `REFUSEE` | Carte bloquée/expirée, solde, plafond | issuer-service (C) |
 | `EN_ATTENTE` | `ANNULEE` | Annulation avant toute décision → reversal | acquirer-service (A) via switch (B) |
-| `OTP_REQUIRED` | `AUTORISEE` | OTP correct, puis solde + plafonds OK, débit | issuer-auth-service (C) |
-| `OTP_REQUIRED` | `REFUSEE` | OTP faux/expiré (`OTP_INVALIDE`), ou solde/plafond, ou timeout | issuer-auth (C) / switch (B) |
+| `OTP_REQUIRED` | `AUTORISEE` | OTP correct, puis solde + plafonds OK, débit | issuer-service (C) |
+| `OTP_REQUIRED` | `REFUSEE` | OTP faux/expiré (`OTP_INVALIDE`), ou solde/plafond, ou timeout | issuer-service (C) / switch (B) |
 | `OTP_REQUIRED` | `ANNULEE` | Le client abandonne la saisie de l'OTP | acquirer-service (A) |
 | `AUTORISEE` | `CAPTUREE` | Le commerçant capture | acquirer-service (A) |
 | `AUTORISEE` | `ANNULEE` | Annulation avant capture → reversal, l'émetteur libère l'argent | acquirer (A) → switch (B) → issuer (C) |
-| `CAPTUREE` | `CAPTUREE` | Remboursement partiel (le montant remboursé augmente) | merchant-service (A) |
-| `CAPTUREE` | `REMBOURSEE` | Les remboursements atteignent le montant capturé | merchant-service (A) |
+| `CAPTUREE` | `CAPTUREE` | Remboursement partiel (le montant remboursé augmente) | acquirer-service, module merchant (A) |
+| `CAPTUREE` | `REMBOURSEE` | Les remboursements atteignent le montant capturé | acquirer-service, module merchant (A) |
 
 ### Règles
 
@@ -63,7 +63,7 @@ stateDiagram-v2
 4. Même `transactionId` reçu deux fois → même réponse, aucun nouveau changement de statut (idempotence).
 5. Un remboursement partiel laisse le paiement `CAPTUREE` ; `REMBOURSEE` seulement quand
    montant remboursé = montant capturé. Le cumul ne peut jamais dépasser le montant capturé.
-6. `REMBOURSEE` n'est jamais publié dans `transaction.status.changed` (calculé par merchant-service).
+6. `REMBOURSEE` n'est jamais publié dans `transaction.status.changed` (calculé par le module merchant d'acquirer-service).
 
 ## 3. Codes de refus
 
@@ -71,11 +71,11 @@ Présents **uniquement** quand `status = REFUSEE`. Les frontends affichent le li
 
 | Code | Libellé affiché au client | Signification | Décidé par | Nouvel essai utile ? |
 |---|---|---|---|---|
-| `SOLDE_INSUFFISANT` | Solde insuffisant | Le compte (ou la carte prépayée) ne couvre pas le montant | issuer-auth-service (C) | Oui, après approvisionnement |
-| `CARTE_BLOQUEE` | Carte bloquée, contactez votre banque | Carte bloquée, en opposition ou clôturée (réponse de card-service) | issuer-auth (C), d'après card-service | Non |
-| `CARTE_EXPIREE` | Carte expirée | Date d'expiration dépassée ou incorrecte, carte virtuelle expirée/déjà utilisée | issuer-auth (C), d'après card-service | Non |
-| `PLAFOND_DEPASSE` | Plafond de paiement dépassé | Plafond journalier/mensuel ou montant max de la carte virtuelle | issuer-auth-service (C) | Oui, plus tard ou montant inférieur |
-| `OTP_INVALIDE` | Code de confirmation invalide ou expiré | OTP faux ou expiré | issuer-auth-service (C) | Oui, en relançant un nouveau paiement |
+| `SOLDE_INSUFFISANT` | Solde insuffisant | Le compte (ou la carte prépayée) ne couvre pas le montant | issuer-service (C) | Oui, après approvisionnement |
+| `CARTE_BLOQUEE` | Carte bloquée, contactez votre banque | Carte bloquée, en opposition ou clôturée (réponse de card-service) | issuer-service (C), d'après card-service | Non |
+| `CARTE_EXPIREE` | Carte expirée | Date d'expiration dépassée ou incorrecte, carte virtuelle expirée/déjà utilisée | issuer-service (C), d'après card-service | Non |
+| `PLAFOND_DEPASSE` | Plafond de paiement dépassé | Plafond journalier/mensuel ou montant max de la carte virtuelle | issuer-service (C) | Oui, plus tard ou montant inférieur |
+| `OTP_INVALIDE` | Code de confirmation invalide ou expiré | OTP faux ou expiré | issuer-service (C) | Oui, en relançant un nouveau paiement |
 | `SUSPICION_FRAUDE` | Paiement refusé pour raison de sécurité | fraud-service a répondu `DENY` (fréquence, montant, pays). Le motif exact n'est **pas** montré au client | switch-service (B) | Non |
 | `BANQUE_INDISPONIBLE` | Banque momentanément indisponible, réessayez | L'émetteur n'a pas répondu dans les 3 s (timeout → reversal) ou est hors service | switch-service (B) | Oui |
 
