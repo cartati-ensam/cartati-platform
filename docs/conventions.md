@@ -75,6 +75,7 @@ sent as plain HTTP headers). Reference implementation: card-service, `InternalCa
 | Call | Max |
 |---|---|
 | issuer must answer | < 2 s |
+| switch → fraud / token timeout → refusal (`SUSPICION_FRAUDE`) | 500 ms each |
 | switch → issuer timeout → reversal | 3 s |
 | acquirer → switch timeout → EN_ATTENTE, then poll status | 5 s |
 

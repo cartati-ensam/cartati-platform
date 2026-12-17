@@ -1,0 +1,171 @@
+# =============================================================================
+#  CONTRACT: Team B (switch-service) ──calls──▶ Team B (fraud-service)
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    The API of fraud-service (P4, port 8089), called by the switch (P3)
+#    for every authorization, BEFORE the switch calls the issuer.
+#
+#  TIMEOUTS (ADR-0002, nested)
+#    switch -> fraud /evaluate : 500 ms.
+#    fraud-service itself must answer in < 100 ms (indexed queries only,
+#    no outgoing call), so 500 ms is a safety limit, not a normal duration.
+#    Worst case of a wallet payment:
+#      fraud 500 + token 500 + issuer 3000 = 4000 ms, under the 5000 ms
+#      acquirer timeout, leaving 1000 ms for routing and journal.
+#    On timeout, 5xx or network error the switch REFUSES the payment with
+#    refusalCode SUSPICION_FRAUDE. Never accepted by default, never a debit.
+#
+#  RULES
+#    - Idempotent on transactionId: same transactionId + same data = same
+#      decision (fraud_events.transaction_id is UNIQUE). Same transactionId
+#      with different data = 409.
+#    - The full PAN never reaches fraud-service: only panHash.
+#      panHash = HMAC-SHA256(secret key, PAN), lowercase hex, 64 characters.
+#      The key comes from an environment variable shared by the switch and
+#      fraud-service, never from the code. Same PAN = same hash.
+#    - Never log panHash together with other card data.
+#
+#  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — Switch → Fraud
+  version: 0.1.0
+  description: |
+    Provider: fraud-service (Team B, P4). Consumer: switch-service (Team B, P3).
+    Timeout: 500 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
+    DRAFT — to be approved in Sprint 0.
+
+servers:
+  - url: http://localhost:8089   # fraud-service port when run locally
+
+paths:
+
+  # ── 1. Evaluate: is this transaction suspicious? ───────────────────────────
+  /api/fraud/evaluate:
+    post:
+      operationId: evaluate
+      summary: Evaluate a transaction. Idempotent on transactionId.
+      description: |
+        Timeout budget (switch): max 500 ms. Response time target: < 100 ms.
+        On timeout or error the switch refuses with SUSPICION_FRAUDE.
+      x-timeout-ms: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FraudEvaluationRequest' }
+      responses:
+        '200':
+          description: Decision (ALLOW or DENY). Same response for a duplicate transactionId.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FraudEvaluationResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: Idempotency conflict — transactionId already evaluated with different data
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 2. Rules: read and change the fraud rules ──────────────────────────────
+  /api/fraud/rules:
+    get:
+      operationId: listRules
+      summary: List the fraud rules.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-timeout-ms: 1000
+      responses:
+        '200':
+          description: All rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FraudRule' }
+    put:
+      operationId: updateRule
+      summary: Enable, disable or change the parameters of one rule.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-timeout-ms: 1000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FraudRule' }
+      responses:
+        '200':
+          description: Rule updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FraudRule' }
+        '400':
+          description: Invalid rule
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown rule code
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+
+    # What the switch SENDS (the switch computes panHash, fraud never sees the PAN)
+    FraudEvaluationRequest:
+      type: object
+      required: [transactionId, panHash, amountMinor, currency, country]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        panHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: HMAC-SHA256 of the PAN with a secret key (never a plain hash).
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        country:
+          type: string
+          pattern: '^[A-Z]{2}$'
+          description: Country of the merchant (merchantCountry of the authorization), ISO 3166-1 alpha-2.
+
+    # What fraud-service ANSWERS
+    FraudEvaluationResponse:
+      type: object
+      required: [transactionId, decision, reason]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        decision:
+          type: string
+          enum: [ALLOW, DENY]
+        reason:
+          type: string
+          enum: [NO_RULE_MATCH, FREQUENCY_EXCEEDED, AMOUNT_UNUSUAL, COUNTRY_MISMATCH]
+          description: |
+            NO_RULE_MATCH when ALLOW, otherwise the rule that fired.
+            When DENY, the switch answers the acquirer with refusalCode
+            SUSPICION_FRAUDE; the detail stays in the switch journal.
+
+    FraudRule:
+      type: object
+      required: [code, ruleType, enabled]
+      properties:
+        code: { type: string, minLength: 1 }
+        ruleType:
+          type: string
+          enum: [FREQUENCY, AMOUNT, COUNTRY]
+        params:
+          type: object
+          additionalProperties: true
+          description: 'Rule parameters, e.g. {"maxCount":5,"windowMinutes":10} for FREQUENCY.'
+        action:
+          type: string
+          enum: [DENY, ALLOW]
+        enabled: { type: boolean }
