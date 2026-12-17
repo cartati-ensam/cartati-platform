@@ -75,17 +75,21 @@ Every line must show `healthy`. Then open:
 | Prometheus: metrics (only with `--profile observability`) | http://localhost:9090 |
 | Grafana (`admin` / `GRAFANA_ADMIN_PASSWORD`, only with `--profile observability`) | http://localhost:3000 |
 
-Each business service is also published **on this machine only** (127.0.0.1), for Swagger
-(`/swagger-ui.html`) and the demo, until the gateway routes it (CFL-60):
+Each team service is also published **on this machine only** (127.0.0.1), for Swagger
+(`/swagger-ui.html`) and the endpoints the gateway does not expose. The frontends call the gateway only
+(routes and CORS: `services/README.md`):
 
 | Service | Port | Team | Modules (owner) |
 |---|---|---|---|
-| user-service | 8081 | platform | (P7 Mouad) |
 | acquirer-service | 8082 | A | `payment` (P1 Hanane), `merchant` (P2 Mohamed) |
 | switch-service | 8084 | B | `routing` (P3 Azar), `clearing` (P4 Safia) |
 | fraud-service | 8089 | B | `detection` (P4 Safia), `token` (P4 Safia, bonus) |
 | issuer-service | 8087 | C | `authorization` (P5 Btissam), `reconciliation` (P7 Mouad) |
 | card-service | 8090 | C | (P6 Soufiane) |
+
+`user-service` (8081) is **not** published (CFL-60): called directly, it would trust any `X-User-Id`. Go through
+the gateway: `http://localhost:8080/api/auth/login` and `/api/users/**`. Its Swagger is available when it runs
+alone in local development (`./mvnw` or IntelliJ).
 
 Ports 8083, 8085, 8086 and 8088 are free since the services were merged (ADR-0004).
 

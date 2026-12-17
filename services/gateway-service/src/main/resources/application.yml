@@ -9,15 +9,48 @@ spring:
       # Sécurité : si un service en aval renvoie aussi X-Correlation-Id, on n'en garde qu'un.
       default-filters:
         - DedupeResponseHeader=X-Correlation-Id, RETAIN_FIRST
+      # CORS : seuls les frontends du projet peuvent appeler la Gateway depuis un navigateur.
+      # Origines exactes, jamais "*". Sur l'environnement commun : ajouter le domaine Vercel avec
+      # CORS_ALLOWED_ORIGINS (deploy/.env.example). Cette variable remplace toute la liste.
+      globalcors:
+        add-to-simple-url-handler-mapping: true     # répond aussi au preflight d'un chemin non routé
+        cors-configurations:
+          '[/**]':
+            # 4200 : ng serve · https://localhost : app Android (Capacitor 6) · capacitor:// : app iOS
+            allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200,https://localhost,capacitor://localhost,http://localhost}
+            allowed-methods: GET,POST,PUT,PATCH,DELETE
+            allowed-headers: Authorization,Content-Type,X-Correlation-Id
+            exposed-headers: X-Correlation-Id
+            allow-credentials: false                # JWT dans Authorization, pas de cookie
+            max-age: 3600
+      # Liste des chemins ouverts aux frontends. Un chemin absent répond 404 : les appels entre services
+      # (/internal/**, /api/switch/**, /api/fraud/**, /api/issuer/authorizations et /refunds) ne passent
+      # jamais par ici. Ne pas les ajouter : ils contournent les contrôles de l'acquéreur et du switch.
       routes:
-        - id: user-service-auth
+        - id: user-service
           uri: lb://user-service
           predicates:
-            - Path=/api/auth/**
-        - id: user-service-users
-          uri: lb://user-service
+            - Path=/api/auth/**,/api/users/**
+        - id: acquirer-service                      # modules payment et merchant
+          uri: lb://acquirer-service
           predicates:
-            - Path=/api/users/**
+            - Path=/api/acquirer/**,/api/terminal/**,/api/merchants/**,/api/terminals/**
+        - id: switch-service                        # mode panne seulement (CFL-100)
+          uri: lb://switch-service
+          predicates:
+            - Path=/api/admin/fault-mode/**
+        - id: fraud-service                         # jeton du portefeuille seulement (TOK-01)
+          uri: lb://fraud-service
+          predicates:
+            - Path=/api/tokens
+        - id: issuer-service                        # pas /api/issuer/** : voir ci-dessus
+          uri: lb://issuer-service
+          predicates:
+            - Path=/api/issuer/accounts/**,/api/issuer/prepaid/**,/api/issuer/otp/**,/api/issuer/cards/**
+        - id: card-service
+          uri: lb://card-service
+          predicates:
+            - Path=/api/cardholders/**,/api/cards/**,/api/operations/**
 
 bankati:
   jwt:
