@@ -13,6 +13,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -87,6 +89,24 @@ class UserServiceTest {
         verify(userRepository, never()).save(any());
     }
 
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"MERCHANT", "ENSEIGNANT"})
+    void admin_can_create_a_merchant_and_a_teacher(Role role) {
+        when(passwordGenerator.generate()).thenReturn("Temp1234abcd");
+        when(passwordEncoder.encode(any())).thenReturn("hashed");
+
+        CreatedUserResponse response = userService.createUser(request("0611111112", role), admin);
+
+        assertThat(response.user().role()).isEqualTo(role);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Role.class, names = {"MERCHANT", "ENSEIGNANT"})
+    void agent_cannot_create_a_merchant_or_a_teacher(Role role) {
+        assertThatThrownBy(() -> userService.createUser(request("0611111113", role), agent))
+                .isInstanceOf(ForbiddenOperationException.class);
+        verify(userRepository, never()).save(any());
+    }
 
     @Test
     void creation_is_refused_when_phone_number_already_exists() {

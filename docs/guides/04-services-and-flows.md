@@ -35,8 +35,8 @@ Endpoints marked *(workshop)* are not in the contracts yet: they are decided at 
 | Service | Port | DB | What it does |
 |---|---|---|---|
 | `discovery-service` | 8761 | none | Eureka registry. Each service registers by name, so others call `switch-service` instead of an IP |
-| `gateway-service` | 8080 | none | Single entry point for the frontends. Validates the JWT, removes any incoming `X-User-Id` and sets it from the token, adds `X-Correlation-Id`, starts the trace |
-| `user-service` | 8081 | `users_db` | Users and roles (today ADMIN, AGENT, CLIENT; MERCHANT and ENSEIGNANT to add). Login by phone. Issues the JWT (valid 30 min, see `services/README.md`) and blocks after 5 failed logins |
+| `gateway-service` | 8080 | none | Single entry point for the frontends. Validates the JWT, refuses the wrong role on reserved paths (fault mode, merchant space), removes any incoming `X-User-Id` and sets it from the token, adds `X-Correlation-Id`, starts the trace |
+| `user-service` | 8081 | `users_db` | Users and roles (ADMIN, AGENT, CLIENT, MERCHANT, ENSEIGNANT). Login by phone. Issues the JWT (valid 30 min, see `services/README.md`) and blocks after 5 failed logins |
 
 ### cartati-team-a/backend: merchant + acquiring bank
 

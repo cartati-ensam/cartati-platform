@@ -2,6 +2,7 @@ package com.bankati.gateway.filter;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +19,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.http.server.reactive.MockServerHttpResponse;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
@@ -28,6 +30,7 @@ import org.springframework.web.server.ServerWebExchange;
 
 import com.bankati.gateway.security.JwtConfig;
 import com.bankati.gateway.security.JwtProperties;
+import com.bankati.gateway.security.RoleAccessRules;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
 import reactor.core.publisher.Mono;
@@ -45,7 +48,7 @@ class JwtAuthenticationFilterTest {
     private static final String FAKE_ADMIN_ID = "00000000-0000-0000-0000-00000000ad01";
 
     private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(
-            new JwtConfig().jwtDecoder(new JwtProperties(SECRET, ISSUER)));
+            new JwtConfig().jwtDecoder(new JwtProperties(SECRET, ISSUER)), new RoleAccessRules());
 
     /** Mémorise la requête que la Gateway transmettrait au service : vide si elle l'a bloquée. */
     private final AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
@@ -96,7 +99,7 @@ class JwtAuthenticationFilterTest {
 
         assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         assertThat(exchange.getResponse().getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE)).isEqualTo("Bearer");
-        assertThat(((org.springframework.mock.http.server.reactive.MockServerHttpResponse) exchange.getResponse())
+        assertThat(((MockServerHttpResponse) exchange.getResponse())
                 .getBodyAsString().block()).contains("\"code\":\"UNAUTHENTICATED\"");
     }
 
@@ -151,7 +154,75 @@ class JwtAuthenticationFilterTest {
         assertRefused(exchange);
     }
 
+    // ---- CFL-61 : chemins réservés à un rôle ----
+
+    @ParameterizedTest
+    @CsvSource({
+            "ENSEIGNANT, POST, /api/admin/fault-mode",
+            "MERCHANT,   GET,  /api/merchants/42/transactions",
+            "ADMIN,      POST, /api/merchants",
+            "MERCHANT,   GET,  /api/terminals/7",
+            "CLIENT,     GET,  /api/users/me",              // chemin non réservé
+            "ENSEIGNANT, GET,  /api/users/me"
+    })
+    void the_right_role_goes_through(String role, String method, String path) {
+        runAs(List.of(role), method, path);
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo(USER_ID);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Mode panne : l'enseignant et personne d'autre
+            "ADMIN,      POST, /api/admin/fault-mode",
+            "AGENT,      POST, /api/admin/fault-mode",
+            "CLIENT,     POST, /api/admin/fault-mode",
+            "MERCHANT,   POST, /api/admin/fault-mode",
+            "CLIENT,     GET,  /api/admin/fault-mode/rules",
+            "CLIENT,     POST, /api/admin/%66ault-mode",    // %66 = f : l'encodage ne contourne pas la règle
+            // Espace commerçant
+            "CLIENT,     GET,  /api/merchants/42/transactions",
+            "AGENT,      GET,  /api/merchants",
+            "ENSEIGNANT, GET,  /api/merchants/42",
+            "CLIENT,     GET,  /api/terminals/7",
+            // Les rôles sont comparés à l'identique
+            "merchant,   GET,  /api/merchants/42"
+    })
+    void the_wrong_role_is_refused_with_403(String role, String method, String path) {
+        assertForbidden(runAs(List.of(role), method, path));
+    }
+
+    @Test
+    void a_token_without_any_role_is_refused_on_a_reserved_path() {
+        assertForbidden(runAs(null, "GET", "/api/merchants/42"));
+        assertForbidden(runAs(List.of(), "GET", "/api/merchants/42"));
+    }
+
+    @Test
+    void a_reserved_path_without_token_is_a_401_not_a_403() {
+        ServerWebExchange exchange = exchange(HttpMethod.POST, "/api/admin/fault-mode", null, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertRefused(exchange);
+    }
+
     // ---- Outils ----
+
+    private ServerWebExchange runAs(List<String> roles, String method, String path) {
+        ServerWebExchange exchange = exchange(HttpMethod.valueOf(method), path,
+                "Bearer " + token(SECRET, ISSUER, Duration.ofMinutes(30), roles), null);
+        filter.filter(exchange, chain).block();
+        return exchange;
+    }
+
+    private void assertForbidden(ServerWebExchange exchange) {
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(((MockServerHttpResponse) exchange.getResponse()).getBodyAsString().block())
+                .contains("\"code\":\"FORBIDDEN\"");
+        assertThat(forwarded.get()).as("la requête ne doit jamais atteindre le service").isNull();
+    }
 
     private ServerWebExchange run(String authorization, String userIdHeader) {
         ServerWebExchange exchange = exchange(HttpMethod.GET, "/api/users/me", authorization, userIdHeader);
@@ -165,7 +236,8 @@ class JwtAuthenticationFilterTest {
     }
 
     private static ServerWebExchange exchange(HttpMethod method, String path, String authorization, String userId) {
-        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.method(method, path);
+        // URI.create garde le chemin tel quel : une chaîne serait réencodée (%66 -> %2566)
+        MockServerHttpRequest.BaseBuilder<?> request = MockServerHttpRequest.method(method, URI.create(path));
         if (authorization != null) {
             request.header(HttpHeaders.AUTHORIZATION, authorization);
         }
@@ -176,17 +248,23 @@ class JwtAuthenticationFilterTest {
     }
 
     private static String token(String secret, String issuer, Duration validity) {
+        return token(secret, issuer, validity, List.of("CLIENT"));
+    }
+
+    /** @param roles contenu du claim "roles", ou null pour un token sans ce claim */
+    private static String token(String secret, String issuer, Duration validity, List<String> roles) {
         Instant exp = Instant.now().plus(validity);
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
                 .issuer(issuer)
                 .subject(USER_ID)
                 .issuedAt(exp.minus(Duration.ofMinutes(30)))
-                .expiresAt(exp)
-                .claim("roles", List.of("CLIENT"))
-                .build();
+                .expiresAt(exp);
+        if (roles != null) {
+            claims.claim("roles", roles);
+        }
         NimbusJwtEncoder encoder = new NimbusJwtEncoder(new ImmutableSecret<>(
                 new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256")));
-        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+        return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build()))
                 .getTokenValue();
     }
 }

@@ -27,9 +27,9 @@ import com.bankati.user.security.AuthenticatedUser;
  *
  * Règles de création :
  * <ul>
- *   <li>un ADMIN peut créer des ADMIN, des AGENT et des CLIENT ;</li>
+ *   <li>un ADMIN peut créer tous les rôles, y compris MERCHANT et ENSEIGNANT ;</li>
  *   <li>un AGENT peut créer uniquement des CLIENT ;</li>
- *   <li>un CLIENT ne peut créer personne (bloqué dans le contrôleur).</li>
+ *   <li>CLIENT, MERCHANT et ENSEIGNANT ne peuvent créer personne (bloqués dans le contrôleur).</li>
  * </ul>
  */
 @Service

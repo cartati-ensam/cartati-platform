@@ -12,12 +12,13 @@ The supervisor's starter code (originally `bankati/backend`), adapted to the pla
 
 | Créateur | Peut créer | Sinon |
 |---|---|---|
-| ADMIN  | ADMIN, AGENT, CLIENT | — |
+| ADMIN  | ADMIN, AGENT, CLIENT, MERCHANT, ENSEIGNANT | — |
 | AGENT  | CLIENT uniquement | 403 `ForbiddenOperationException` |
-| CLIENT | personne | 403 (bloqué dans `UserController`) |
+| CLIENT, MERCHANT, ENSEIGNANT | personne | 403 (bloqué dans `UserController`) |
 
 Règle appliquée dans `UserService.checkCreationAllowed`, couverte par `UserServiceTest`
-(`agent_can_create_a_client`, `agent_cannot_create_an_admin`, `agent_cannot_create_an_agent`).
+(`agent_can_create_a_client`, `agent_cannot_create_an_admin`, `agent_cannot_create_an_agent`,
+`agent_cannot_create_a_merchant_or_a_teacher`).
 
 ### user-service : le JWT (CFL-58)
 
@@ -56,6 +57,21 @@ de `userId`, `role` et `passwordChangeRequired`.
 La Gateway utilise la même variable `JWT_SECRET` que user-service et refuse aussi de démarrer sans elle.
 Tests : `JwtAuthenticationFilterTest` (comportement du filtre), `JwtDecoderTest` (token), `JwtPropertiesTest` (clé).
 
+### gateway-service : les chemins réservés à un rôle (CFL-61)
+
+Après la vérification du token, la Gateway compare le claim `roles` à la liste de `RoleAccessRules` :
+
+| Chemin | Rôles acceptés |
+|---|---|
+| `/api/admin/fault-mode/**` | ENSEIGNANT seul (un ADMIN est refusé) |
+| `/api/merchants/**`, `/api/terminals/**` | MERCHANT, ADMIN |
+| tout autre chemin | tout utilisateur connecté : le service vérifie lui-même |
+
+Mauvais rôle → **403** `FORBIDDEN`, et la requête n'atteint pas le service. Sans token → toujours **401**.
+
+La Gateway vérifie le **rôle**, pas le **propriétaire** : le module `merchant` doit encore vérifier que le
+commerçant demandé appartient à `X-User-Id`. Les routes vers ces services sont ajoutées par CFL-60.
+
 **Limites connues :**
 - `password_change_required` n'est pas encore appliqué par la Gateway : un token à mot de passe provisoire passe partout.
 - `user-service` est encore publié sur `127.0.0.1:8081` dans `deploy/docker-compose.yml` : un appel direct
@@ -78,6 +94,7 @@ Sprint 0 tickets (not done on purpose — the first two are graded tasks):
 - [ ] Rename `com.cardflow` / `bankati` leftovers to `com.cartati`.
 - [x] (CFL-58) JWT, part 1: user-service issues the signed token at login.
 - [x] (CFL-59) JWT, part 2: the gateway validates the token, strips any incoming `X-User-Id` and sets it from the token.
+- [x] (CFL-61) Roles MERCHANT and ENSEIGNANT, and role-restricted paths on the gateway.
 - [ ] Gateway: enforce `password_change_required` (only `/api/auth/change-password` allowed) and close the direct port 8081.
 - [ ] Gateway routes for the team services and frontends.
 - [ ] `X-Correlation-Id` appears twice in responses (set by the gateway AND by user-service). Fix: `DedupeResponseHeader=X-Correlation-Id` default filter on the gateway, or only set it in the gateway.
