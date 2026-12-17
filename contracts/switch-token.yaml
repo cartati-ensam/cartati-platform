@@ -1,0 +1,182 @@
+# =============================================================================
+#  CONTRACT: fraud-service, module token (Team B, P4, port 8089), mobile wallet (BONUS)
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    The API of the token module of fraud-service (ADR-0004: token-service was
+#    merged into fraud-service, same port as detection). The real card number
+#    never stays on the phone: the phone holds a token and a single-use
+#    cryptogram. The switch turns them back into the real card number to
+#    route the payment.
+#
+#  CONSUMERS
+#    switch-service, module routing (P3):  POST /api/tokens/resolve   (payment path)
+#    card-service (P6):                    POST /api/tokens           (add card to wallet)
+#                                          POST /api/tokens/{token}/revoke
+#
+#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as switch-issuer.yaml)
+#    switch -> /resolve              : 500 ms. On timeout or error the payment
+#                                      is REFUSED (SUSPICION_FRAUDE), never
+#                                      accepted by default, never debited.
+#    card-service -> create / revoke : 1000 ms (not on the payment path).
+#    Wallet payment, sequential calls, 3 s end to end:
+#      fraud 300 + token 500 + issuer 2000 + switch overhead 200 = 3000 ms.
+#
+#  RULES
+#    - The real PAN is stored encrypted in fraud_db (token tables). It is sent
+#      only in the /resolve response and in the creation request. Never logged.
+#    - A cryptogram is single use: UNIQUE (token, nonce). A second use is
+#      refused (anti-replay).
+#    - /resolve is idempotent on transactionId: if the switch retries the
+#      SAME transactionId it gets the same answer, not a replay error.
+#
+#  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — Token (wallet)
+  version: 0.1.0
+  description: |
+    Provider: fraud-service, module token (Team B, P4). Consumers: switch-service, card-service.
+    Timeouts: resolve 500 ms; create and revoke 1000 ms.
+    DRAFT — to be approved in Sprint 0.
+
+servers:
+  - url: http://localhost:8089   # fraud-service port (module token) when run locally
+
+paths:
+
+  # ── 1. Create a token (add a card to the wallet) ───────────────────────────
+  /api/tokens:
+    post:
+      operationId: createToken
+      summary: Create a token for a card. Called by card-service.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-timeout-ms: 1000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenCreateRequest' }
+      responses:
+        '201':
+          description: Token created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenCreateResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 2. Resolve: token + cryptogram → real card number ──────────────────────
+  /api/tokens/resolve:
+    post:
+      operationId: resolveToken
+      summary: Token + cryptogram -> real card number. Single-use cryptogram.
+      description: |
+        Timeout budget (switch): max 500 ms. On timeout or error the switch
+        refuses the payment. Idempotent on transactionId.
+        Service-specific error codes: TOKEN_UNKNOWN, CRYPTOGRAM_REPLAYED,
+        TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID.
+      x-timeout-ms: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenResolveRequest' }
+      responses:
+        '200':
+          description: Resolved. Same response for a duplicate transactionId.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResolveResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown token (code TOKEN_UNKNOWN)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: Cryptogram already used with another transactionId (code CRYPTOGRAM_REPLAYED)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '422':
+          description: Token expired or revoked, or invalid cryptogram (TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 3. Revoke a token ──────────────────────────────────────────────────────
+  /api/tokens/{token}/revoke:
+    post:
+      operationId: revokeToken
+      summary: Revoke a token. Idempotent.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-timeout-ms: 1000
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Revoked (or already revoked)
+        '404':
+          description: Unknown token (code TOKEN_UNKNOWN)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+
+    TokenCreateRequest:
+      type: object
+      required: [cardId, pan, issuerId, deviceId]
+      properties:
+        cardId: { type: string, format: uuid }
+        pan:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          writeOnly: true
+          description: Full PAN — transported only, stored encrypted, never logged.
+        issuerId: { type: string, minLength: 1 }
+        deviceId: { type: string, minLength: 1 }
+
+    TokenCreateResponse:
+      type: object
+      required: [token, expiresAt]
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+
+    TokenResolveRequest:
+      type: object
+      required: [transactionId, token, nonce, cryptogram]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        token: { type: string }
+        nonce:
+          type: string
+          minLength: 1
+          description: Single-use value. UNIQUE (token, nonce) in token_db.
+        cryptogram: { type: string, minLength: 1 }
+
+    TokenResolveResponse:
+      type: object
+      required: [transactionId, pan, issuerId]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        pan:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          description: Full PAN. Used by the switch only to route and build the issuer request. Never logged, never stored.
+        issuerId: { type: string, minLength: 1 }
