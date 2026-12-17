@@ -14,6 +14,8 @@ import java.util.UUID;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
@@ -40,6 +42,14 @@ class AccessTokenIssuerTest {
         assertThat(jwt.getClaimAsStringList("roles")).containsExactly("AGENT");
         assertThat(jwt.getIssuedAt()).isEqualTo(now);
         assertThat(jwt.getExpiresAt()).isEqualTo(now.plus(TTL));
+    }
+
+    @ParameterizedTest
+    @EnumSource(Role.class)
+    void every_role_is_carried_by_the_token(Role role) {
+        Jwt jwt = decoder(SECRET).decode(issueAt(now, user(role)));
+
+        assertThat(jwt.getClaimAsStringList("roles")).containsExactly(role.name());
     }
 
     @Test

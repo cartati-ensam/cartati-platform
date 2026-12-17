@@ -2,12 +2,15 @@ package com.bankati.user.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -170,6 +173,41 @@ class AuthFlowIntegrationTest {
         assertThat(response.get("tokenType").asText()).isEqualTo("Bearer");
         assertThat(jwt.getSubject()).isEqualTo(user.getId().toString());
         assertThat(jwt.getClaimAsStringList("roles")).containsExactly("CLIENT");
+    }
+
+    /** CFL-61 : un commerçant et un enseignant se connectent, mais n'ont aucun droit sur les utilisateurs. */
+    @ParameterizedTest
+    @CsvSource({
+        "MERCHANT,   0655555561, EE555561, 0655555571, EE555571",
+        "ENSEIGNANT, 0655555562, EE555562, 0655555572, EE555572"
+    })
+    void merchant_and_teacher_log_in_but_cannot_manage_users(Role role, String phone, String nationalId,
+            String otherPhone, String otherNationalId) throws Exception {
+        User user = User.create(phone, "Test", "Role", null, nationalId, role,
+            passwordEncoder.encode("provisoire"), null);
+        user.changePassword(passwordEncoder.encode("Bon-Mot-De-Passe-1"));   // plus de mot de passe provisoire
+        String id = userRepository.save(user).getId().toString();
+
+        assertThat(login(phone, "Bon-Mot-De-Passe-1").get("role").asText()).isEqualTo(role.name());
+        mvc.perform(get("/api/users/me").header(USER_ID, id))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.role").value(role.name()));
+
+        expectForbidden(mvc.perform(get("/api/users").header(USER_ID, id)));
+        expectForbidden(mvc.perform(get("/api/users/" + id).header(USER_ID, id)));
+        expectForbidden(mvc.perform(patch("/api/users/" + id + "/block").header(USER_ID, id)));
+        expectForbidden(mvc.perform(post("/api/users").header(USER_ID, id)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                            {"phoneNumber": "%s", "firstName": "Test", "lastName": "Refus",
+                             "nationalId": "%s", "role": "CLIENT"}
+                            """.formatted(otherPhone, otherNationalId))));
+        assertThat(userRepository.existsByPhoneNumber(otherPhone)).isFalse();
+    }
+
+    private static void expectForbidden(ResultActions result) throws Exception {
+        result.andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN_OPERATION"));
     }
 
     private JsonNode login(String phone, String password) throws Exception {
