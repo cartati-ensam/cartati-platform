@@ -22,24 +22,24 @@ The acquirer never shows AUTORISEE without a confirmed answer; no double debit o
 
 ## Addendum (CFL-25): calls made by the switch before the issuer
 
-The switch also calls fraud-service and, for wallet payments, token-service
-before calling the issuer.
+The switch also calls fraud-service, module `detection`, and, for wallet payments,
+fraud-service, module `token`, before calling the issuer (ADR-0004). The 3 s of the switch are
+end to end (see `switch-issuer.yaml`): the calls are sequential and add up.
 
 | Call | Timeout |
 |---|---|
-| switch → fraud `/evaluate` | 500 ms |
-| switch → token `/resolve` (wallet only) | 500 ms |
-| card-service → token create / revoke (not on the payment path) | 1000 ms |
+| switch → fraud-service `/api/fraud/evaluate` (module detection) | 300 ms |
+| switch → fraud-service `/api/tokens/resolve` (module token, wallet only) | 500 ms |
+| switch overhead (routing, journal, network) | 200 ms |
+| card-service → fraud-service `/api/tokens` create / revoke (not on the payment path) | 1000 ms |
 
-Worst case (wallet): 500 + 500 + 3000 = 4000 ms, under the 5000 ms acquirer
-timeout, leaving 1000 ms for routing and journal. Classic card: 500 + 3000 = 3500 ms.
+Classic card: 300 + 2000 + 200 = 2500 ms. Wallet: 300 + 500 + 2000 + 200 = 3000 ms, the whole
+3 s budget, with no retry inside the same authorization.
 
-On timeout, 5xx or network error the switch refuses the payment
-(`SUSPICION_FRAUDE`): never accepted by default, never a debit.
+On timeout, 5xx or network error the switch refuses the payment (`SUSPICION_FRAUDE`): never
+accepted by default, never a debit, no reversal (the issuer was not called).
 
-Why not 1000 ms: fraud 1000 + token 1000 + issuer 3000 = 5000 ms, no margin
-left before the acquirer gives up (it would show EN_ATTENTE for a payment the
-switch is still processing).
+Why 300 ms for fraud and not 500 ms: with 500 ms a wallet payment would need 3200 ms, above the
+3 s budget. fraud-service targets < 100 ms, so 300 ms is a safety limit.
 
-fraud-service targets < 100 ms, so 500 ms is a safety limit.
 Contracts: `switch-fraud.yaml`, `switch-token.yaml`.

@@ -1,19 +1,20 @@
 # =============================================================================
-#  CONTRACT: Team B (switch-service) ──calls──▶ Team B (fraud-service)
+#  CONTRACT: Team B, switch-service (module routing) ──calls──▶ fraud-service (module detection)
 # =============================================================================
 #  WHAT IS THIS FILE?
-#    The API of fraud-service (P4, port 8089), called by the switch (P3)
-#    for every authorization, BEFORE the switch calls the issuer.
+#    The API of fraud-service, module detection (P4, port 8089), called by the
+#    switch (P3) for every authorization, BEFORE the switch calls the issuer.
 #
-#  TIMEOUTS (ADR-0002, nested)
-#    switch -> fraud /evaluate : 500 ms.
+#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as switch-issuer.yaml)
+#    switch -> fraud /evaluate : 300 ms.
 #    fraud-service itself must answer in < 100 ms (indexed queries only,
-#    no outgoing call), so 500 ms is a safety limit, not a normal duration.
-#    Worst case of a wallet payment:
-#      fraud 500 + token 500 + issuer 3000 = 4000 ms, under the 5000 ms
-#      acquirer timeout, leaving 1000 ms for routing and journal.
+#    no outgoing call), so 300 ms is a safety limit, not a normal duration.
+#    The 3 s of the switch are end to end and the calls are sequential:
+#      classic card: fraud 300 + issuer 2000 + switch overhead 200 = 2500 ms
+#      wallet      : fraud 300 + token 500 + issuer 2000 + overhead 200 = 3000 ms
 #    On timeout, 5xx or network error the switch REFUSES the payment with
-#    refusalCode SUSPICION_FRAUDE. Never accepted by default, never a debit.
+#    refusalCode SUSPICION_FRAUDE. Never accepted by default, never a debit,
+#    no reversal needed (the issuer was not called).
 #
 #  RULES
 #    - Idempotent on transactionId: same transactionId + same data = same
@@ -21,8 +22,8 @@
 #      with different data = 409.
 #    - The full PAN never reaches fraud-service: only panHash.
 #      panHash = HMAC-SHA256(secret key, PAN), lowercase hex, 64 characters.
-#      The key comes from an environment variable shared by the switch and
-#      fraud-service, never from the code. Same PAN = same hash.
+#      The key comes from an environment variable of the switch (PAN_HASH_KEY),
+#      never from the code. Same PAN = same hash. fraud-service never needs the key.
 #    - Never log panHash together with other card data.
 #
 #  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
@@ -31,11 +32,12 @@
 openapi: 3.0.3
 
 info:
-  title: CARTATI — Switch → Fraud
+  title: CARTATI — Switch → Fraud (detection)
   version: 0.1.0
   description: |
-    Provider: fraud-service (Team B, P4). Consumer: switch-service (Team B, P3).
-    Timeout: 500 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
+    Provider: fraud-service, module detection (Team B, P4). Consumer: switch-service,
+    module routing (Team B, P3).
+    Timeout: 300 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
     DRAFT — to be approved in Sprint 0.
 
 servers:
@@ -49,9 +51,9 @@ paths:
       operationId: evaluate
       summary: Evaluate a transaction. Idempotent on transactionId.
       description: |
-        Timeout budget (switch): max 500 ms. Response time target: < 100 ms.
+        Timeout budget (switch): max 300 ms. Response time target: < 100 ms.
         On timeout or error the switch refuses with SUSPICION_FRAUDE.
-      x-timeout-ms: 500
+      x-timeout-ms: 300
       requestBody:
         required: true
         content:

@@ -1,29 +1,31 @@
 # =============================================================================
-#  CONTRACT: token-service (Team B, P4, port 8086), mobile wallet (BONUS)
+#  CONTRACT: fraud-service, module token (Team B, P4, port 8089), mobile wallet (BONUS)
 # =============================================================================
 #  WHAT IS THIS FILE?
-#    The API of token-service. The real card number never stays on the phone:
-#    the phone holds a token and a single-use cryptogram. The switch turns
-#    them back into the real card number to route the payment.
+#    The API of the token module of fraud-service (ADR-0004: token-service was
+#    merged into fraud-service, same port as detection). The real card number
+#    never stays on the phone: the phone holds a token and a single-use
+#    cryptogram. The switch turns them back into the real card number to
+#    route the payment.
 #
 #  CONSUMERS
-#    switch-service (P3):  POST /api/tokens/resolve      (payment path)
-#    card-service   (P6):  POST /api/tokens              (add card to wallet)
-#                          POST /api/tokens/{token}/revoke
+#    switch-service, module routing (P3):  POST /api/tokens/resolve   (payment path)
+#    card-service (P6):                    POST /api/tokens           (add card to wallet)
+#                                          POST /api/tokens/{token}/revoke
 #
-#  TIMEOUTS (ADR-0002, nested)
+#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as switch-issuer.yaml)
 #    switch -> /resolve              : 500 ms. On timeout or error the payment
 #                                      is REFUSED (SUSPICION_FRAUDE), never
 #                                      accepted by default, never debited.
 #    card-service -> create / revoke : 1000 ms (not on the payment path).
-#    Worst case wallet: fraud 500 + token 500 + issuer 3000 = 4000 ms,
-#    under the 5000 ms acquirer timeout.
+#    Wallet payment, sequential calls, 3 s end to end:
+#      fraud 300 + token 500 + issuer 2000 + switch overhead 200 = 3000 ms.
 #
 #  RULES
-#    - The real PAN is stored encrypted in token_db. It is sent only in the
-#      /resolve response and in the creation request. Never logged.
-#    - A cryptogram is single use: UNIQUE (token, nonce) in token_db.
-#      A second use is refused (anti-replay).
+#    - The real PAN is stored encrypted in fraud_db (token tables). It is sent
+#      only in the /resolve response and in the creation request. Never logged.
+#    - A cryptogram is single use: UNIQUE (token, nonce). A second use is
+#      refused (anti-replay).
 #    - /resolve is idempotent on transactionId: if the switch retries the
 #      SAME transactionId it gets the same answer, not a replay error.
 #
@@ -33,15 +35,15 @@
 openapi: 3.0.3
 
 info:
-  title: CARTATI — Token service (wallet)
+  title: CARTATI — Token (wallet)
   version: 0.1.0
   description: |
-    Provider: token-service (Team B, P4). Consumers: switch-service, card-service.
+    Provider: fraud-service, module token (Team B, P4). Consumers: switch-service, card-service.
     Timeouts: resolve 500 ms; create and revoke 1000 ms.
     DRAFT — to be approved in Sprint 0.
 
 servers:
-  - url: http://localhost:8086   # token-service port when run locally
+  - url: http://localhost:8089   # fraud-service port (module token) when run locally
 
 paths:
 

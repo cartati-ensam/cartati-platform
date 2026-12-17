@@ -11,8 +11,8 @@ Nobody writes code for an inter-team endpoint until its contract is merged here 
 | `clearing-file.schema.json` | switch-service, module `clearing` (B) → issuer-service, module `reconciliation` (C) |
 | `events/` | message schemas on RabbitMQ |
 | `common/` | statuses, refusal codes, money, error format — referenced by all |
-| `switch-fraud.yaml` | fraud-service (B) ← switch-service (B) |
-| `switch-token.yaml` | token-service (B) ← switch-service (B), card-service (C) |
+| `switch-fraud.yaml` | fraud-service, module `detection` (B) ← switch-service, module `routing` (B) |
+| `switch-token.yaml` | fraud-service, module `token` (B) ← switch-service (B), card-service (C) |
 
 Service names follow ADR-0004 (8 services, some with two modules). A contract names the **service**
 that is called (its Eureka name and port) and, in brackets, the **module** that owns the code.
