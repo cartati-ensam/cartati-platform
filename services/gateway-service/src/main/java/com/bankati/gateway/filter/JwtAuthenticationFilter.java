@@ -70,7 +70,8 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     if (userId == null || userId.isBlank()) {
                         return unauthorized(exchange);
                     }
-                    if (!accessRules.isAllowed(request.getPath().pathWithinApplication(), rolesOf(jwt))) {
+                    if (!accessRules.isAllowed(request.getMethod(), request.getPath().pathWithinApplication(),
+                            rolesOf(jwt))) {
                         return forbidden(exchange);
                     }
                     return chain.filter(forward(exchange, userId));

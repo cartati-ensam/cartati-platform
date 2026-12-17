@@ -162,6 +162,11 @@ class JwtAuthenticationFilterTest {
             "MERCHANT,   GET,  /api/merchants/42/transactions",
             "ADMIN,      POST, /api/merchants",
             "MERCHANT,   GET,  /api/terminals/7",
+            "AGENT,      POST, /api/cardholders",
+            "AGENT,      POST, /api/cards",
+            "ADMIN,      POST, /api/issuer/accounts/9/deposits",
+            "CLIENT,     POST, /api/cards/5/block",         // la règle vise la création, pas le blocage
+            "CLIENT,     GET,  /api/issuer/accounts",
             "CLIENT,     GET,  /api/users/me",              // chemin non réservé
             "ENSEIGNANT, GET,  /api/users/me"
     })
@@ -186,6 +191,12 @@ class JwtAuthenticationFilterTest {
             "AGENT,      GET,  /api/merchants",
             "ENSEIGNANT, GET,  /api/merchants/42",
             "CLIENT,     GET,  /api/terminals/7",
+            // Agence
+            "CLIENT,     POST, /api/cardholders",
+            "CLIENT,     POST, /api/cards",
+            "MERCHANT,   POST, /api/cards",
+            "CLIENT,     POST, /api/issuer/accounts",
+            "CLIENT,     POST, /api/issuer/accounts/9/deposits",
             // Les rôles sont comparés à l'identique
             "merchant,   GET,  /api/merchants/42"
     })

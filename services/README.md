@@ -65,17 +65,45 @@ Après la vérification du token, la Gateway compare le claim `roles` à la list
 |---|---|
 | `/api/admin/fault-mode/**` | ENSEIGNANT seul (un ADMIN est refusé) |
 | `/api/merchants/**`, `/api/terminals/**` | MERCHANT, ADMIN |
+| `POST /api/cardholders`, `POST /api/cards`, `POST /api/issuer/accounts/**` | AGENT, ADMIN (CFL-60) |
 | tout autre chemin | tout utilisateur connecté : le service vérifie lui-même |
 
 Mauvais rôle → **403** `FORBIDDEN`, et la requête n'atteint pas le service. Sans token → toujours **401**.
 
 La Gateway vérifie le **rôle**, pas le **propriétaire** : le module `merchant` doit encore vérifier que le
-commerçant demandé appartient à `X-User-Id`. Les routes vers ces services sont ajoutées par CFL-60.
+commerçant demandé appartient à `X-User-Id`.
+
+### gateway-service : les routes et le CORS (CFL-60)
+
+Les routes sont dans `application.yml`. C'est une **liste de chemins ouverts** : un chemin absent répond **404**.
+
+| Chemin | Service |
+|---|---|
+| `/api/auth/**`, `/api/users/**` | user-service |
+| `/api/acquirer/**`, `/api/terminal/**`, `/api/merchants/**`, `/api/terminals/**` | acquirer-service |
+| `/api/admin/fault-mode/**` | switch-service |
+| `/api/tokens` | fraud-service |
+| `/api/issuer/accounts/**`, `/prepaid/**`, `/otp/**`, `/cards/**` | issuer-service |
+| `/api/cardholders/**`, `/api/cards/**`, `/api/operations/**` | card-service |
+
+**Jamais exposés**, car réservés aux appels entre services : `/internal/**`, `/api/switch/**`, `/api/fraud/**`,
+`/api/issuer/authorizations/**`, `/api/issuer/refunds`. Un client qui appellerait directement l'émetteur
+contournerait l'acquéreur, le switch et la détection de fraude.
+
+**Nouvel endpoint pour un frontend ?** S'il n'est sous aucun de ces chemins, ajouter le chemin dans
+`application.yml` et une ligne dans `GatewayRoutesTest`.
+
+**CORS :** origines exactes, jamais `*`. Par défaut `http://localhost:4200`, `https://localhost` (Android,
+Capacitor 6), `capacitor://localhost` (iOS) et `http://localhost`. Les domaines Vercel s'ajoutent avec la
+variable `CORS_ALLOWED_ORIGINS` (`deploy/.env.example`). Le CORS protège les utilisateurs d'un navigateur,
+pas l'API : Postman ou curl l'ignorent, c'est le JWT qui protège.
 
 **Limites connues :**
 - `password_change_required` n'est pas encore appliqué par la Gateway : un token à mot de passe provisoire passe partout.
-- `user-service` est encore publié sur `127.0.0.1:8081` dans `deploy/docker-compose.yml` : un appel direct
-  contourne la Gateway et son `X-User-Id` n'est alors pas protégé. À retirer quand les routes de la Gateway sont prêtes (CFL-60).
+- `user-service` n'est plus publié par `deploy/docker-compose.yml` (CFL-60). Les autres services le sont encore sur
+  `127.0.0.1`, pour Swagger : sur la machine d'intégration elle-même, un appel direct contourne la Gateway.
+- Les services font confiance à `X-User-Id`, mais card-service ne vérifie pas encore que la carte appartient à
+  l'appelant pour le blocage, l'opposition et les plafonds.
 
 Build and test from the repo root (no local Maven needed):
 
@@ -95,6 +123,7 @@ Sprint 0 tickets (not done on purpose — the first two are graded tasks):
 - [x] (CFL-58) JWT, part 1: user-service issues the signed token at login.
 - [x] (CFL-59) JWT, part 2: the gateway validates the token, strips any incoming `X-User-Id` and sets it from the token.
 - [x] (CFL-61) Roles MERCHANT and ENSEIGNANT, and role-restricted paths on the gateway.
-- [ ] Gateway: enforce `password_change_required` (only `/api/auth/change-password` allowed) and close the direct port 8081.
-- [ ] Gateway routes for the team services and frontends.
+- [ ] Gateway: enforce `password_change_required` (only `/api/auth/change-password` allowed).
+- [x] (CFL-60) Close the direct port 8081 of user-service on the shared environment.
+- [x] (CFL-60) Gateway routes for the team services and frontends, CORS limited to the project's frontends.
 - [ ] `X-Correlation-Id` appears twice in responses (set by the gateway AND by user-service). Fix: `DedupeResponseHeader=X-Correlation-Id` default filter on the gateway, or only set it in the gateway.

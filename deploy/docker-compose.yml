@@ -3,9 +3,9 @@
 # Run: docker compose --env-file .env up -d   (from deploy/). How-to: deploy/README.md
 #
 # 8 services (ADR-0004): discovery, gateway, user (platform) · acquirer (A) · switch, fraud (B) · issuer, card (C).
-# Ports: the gateway (8080) is the API entry for clients. Each business service is ALSO published on
-# 127.0.0.1 only (this machine, not the network), for Swagger and the demo until the gateway routes it
-# (CFL-60). The list of every port is in deploy/README.md.
+# Ports: the gateway (8080) is the API entry for clients. Each team service is ALSO published on
+# 127.0.0.1 only (this machine, not the network), for Swagger and the endpoints the gateway does not
+# expose; user-service is not published at all. The list of every port is in deploy/README.md.
 #
 # Health checks: every image declares its own HEALTHCHECK (in its Dockerfile), so "service_healthy"
 # below works without repeating it here.
@@ -67,13 +67,14 @@ services:
     environment:
       <<: *env
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}   # same key in gateway and user-service (CFL-58)
+      CORS_ALLOWED_ORIGINS:   # no value here on purpose: taken from .env, not set at all if absent there (CFL-60)
     depends_on:
       discovery-service: { condition: service_healthy }
 
   user-service:
     <<: *service
     image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
-    ports: ["127.0.0.1:8081:8081"]
+    # No published port (CFL-60): a direct call could send any X-User-Id. Clients go through the gateway.
     environment:
       <<: *env
       DB_HOST: postgres
