@@ -1,0 +1,725 @@
+# =============================================================================
+#  CONTRACT: acquirer-service PROVIDES TO merchant-web
+#  Team A: acquirer-service, modules merchant (P2 Mohamed) and payment (P1 Hanane)
+#  ◀──calls── merchant-web (Angular, through the gateway, role MERCHANT or ADMIN)
+#  Former name: merchant-service.yaml. x-sprint on each operation = sprint where it is coded.
+#
+#  SPRINT 2
+#    - CFL-105: transaction list + detail, fed by transaction.status.changed (MER-02, MER-03)
+#    - CFL-111: daily statement + dashboard (MER-05, MER-06)
+#    - CFL-113: capture of an authorized payment (payment module)
+#  Every merchant endpoint checks that merchantId belongs to X-User-Id (403 FORBIDDEN).
+#  Only the masked PAN is ever returned.
+#
+#  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
+# =============================================================================
+openapi: 3.0.3
+info:
+  title: CARTATI — acquirer-service provides to merchant-web
+  version: 0.2.0
+  description: |
+    Merchants, terminals, transactions and statements (acquirer-service, module merchant, P2),
+    plus payment capture (module payment, P1). Called by merchant-web through the gateway.
+
+servers:
+  - url: http://localhost:8082   # acquirer-service port when run locally
+
+tags:
+  - name: Merchants
+  - name: Terminals
+  - name: Transactions
+  - name: Statements
+  - name: Payments
+
+paths:
+  /api/merchants:
+    post:
+      tags: [Merchants]
+      summary: Create a merchant
+      description: Creates a merchant. `legalId` must be unique.
+      operationId: createMerchant
+      x-sprint: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantCreateRequest'
+      responses:
+        '201':
+          description: Merchant created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [Merchants]
+      summary: List merchants
+      description: Returns all merchants.
+      operationId: listMerchants
+      x-sprint: 1
+      responses:
+        '200':
+          description: Merchants list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MerchantResponse'
+
+  /api/merchants/{merchantId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Merchants]
+      summary: Get a merchant
+      description: Returns a merchant by id.
+      operationId: getMerchant
+      x-sprint: 1
+      responses:
+        '200':
+          description: Merchant found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Merchants]
+      summary: Update a merchant
+      description: Updates a merchant. `legalId` must remain unique.
+      operationId: updateMerchant
+      x-sprint: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantUpdateRequest'
+      responses:
+        '200':
+          description: Merchant updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [Merchants]
+      summary: Delete a merchant
+      description: Deletes a merchant (fails if terminals are still attached).
+      operationId: deleteMerchant
+      x-sprint: 1
+      responses:
+        '204':
+          description: Merchant deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/merchants/{merchantId}/terminals:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    post:
+      tags: [Terminals]
+      summary: Create a terminal attached to a merchant
+      description: Creates a terminal attached to the given merchant.
+      operationId: createTerminal
+      x-sprint: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalCreateRequest'
+      responses:
+        '201':
+          description: Terminal created
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    get:
+      tags: [Terminals]
+      summary: List terminals for a merchant
+      description: Returns terminals attached to the given merchant.
+      operationId: listMerchantTerminals
+      x-sprint: 1
+      responses:
+        '200':
+          description: Terminal list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TerminalResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/terminals/{terminalId}:
+    parameters:
+      - $ref: '#/components/parameters/TerminalId'
+    get:
+      tags: [Terminals]
+      summary: Get a terminal
+      description: Returns a terminal by id.
+      operationId: getTerminal
+      x-sprint: 1
+      responses:
+        '200':
+          description: Terminal found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Terminals]
+      summary: Update a terminal
+      description: Updates terminal attributes (merchant link unchanged).
+      operationId: updateTerminal
+      x-sprint: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalUpdateRequest'
+      responses:
+        '200':
+          description: Terminal updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Terminals]
+      summary: Delete a terminal
+      description: Deletes a terminal by id.
+      operationId: deleteTerminal
+      x-sprint: 1
+      responses:
+        '204':
+          description: Terminal deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/terminals/{terminalId}/merchant:
+    parameters:
+      - $ref: '#/components/parameters/TerminalId'
+    put:
+      tags: [Terminals]
+      summary: Re-attach a terminal to another merchant
+      description: Moves a terminal to another existing merchant.
+      operationId: attachTerminalToMerchant
+      x-sprint: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalAttachRequest'
+      responses:
+        '200':
+          description: Terminal re-attached
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TerminalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/merchants/{merchantId}/transactions:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Transactions]
+      summary: The merchant's payments, filtered and paged (MER-02)
+      description: |
+        Fed by transaction.status.changed (queue acquirer-service.transaction.status.changed);
+        the merchant module never reads the payment tables. Newest first.
+      operationId: listMerchantTransactions
+      x-sprint: 2
+      x-tickets: [CFL-105]
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' } }
+        - { name: q, in: query, required: false, description: 'Reference (TX-XXXXXXXX) or transactionId prefix', schema: { type: string, maxLength: 64 } }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: minMinor, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: maxMinor, in: query, required: false, schema: { type: integer, format: int64, minimum: 0 } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 12 } }
+      responses:
+        '200':
+          description: One page of transactions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantTransactionPage' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/merchants/{merchantId}/transactions/{transactionId}:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+      - name: transactionId
+        in: path
+        required: true
+        schema: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+    get:
+      tags: [Transactions]
+      summary: One transaction with its timeline and refunds (MER-03)
+      description: Remaining refundable amount = capturedMinor - refundedMinor (computed by the frontend).
+      operationId: getMerchantTransaction
+      x-sprint: 2
+      x-tickets: [CFL-105]
+      responses:
+        '200':
+          description: Transaction detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantTransactionDetail' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/merchants/{merchantId}/statements:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Statements]
+      summary: Daily statement (MER-05)
+      description: |
+        Totals and lines of one local day (Africa/Casablanca). Must match the clearing
+        file of the same day (Sprint 3). Export (CSV, PDF) is done by the browser.
+      operationId: getDailyStatement
+      x-sprint: 2
+      x-tickets: [CFL-111]
+      parameters:
+        - { name: date, in: query, required: true, schema: { type: string, format: date } }
+      responses:
+        '200':
+          description: The statement of the day
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DailyStatement' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/merchants/{merchantId}/dashboard:
+    parameters:
+      - $ref: '#/components/parameters/MerchantId'
+    get:
+      tags: [Statements]
+      summary: Everything the dashboard shows, in one call (MER-06)
+      description: Today = local day (Africa/Casablanca). Acceptance rate counts decided payments only.
+      operationId: getMerchantDashboard
+      x-sprint: 2
+      x-tickets: [CFL-111]
+      responses:
+        '200':
+          description: Dashboard figures
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantDashboard' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/acquirer/payments/{transactionId}/capture:
+    parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+    post:
+      tags: [Payments]
+      summary: Capture an authorized payment (module payment)
+      description: |
+        AUTORISEE → CAPTUREE, full amount only. In one local transaction: status change +
+        outbox row transaction.status.changed (capturedAmountMinor = amountMinor).
+        Then the payment module tells the switch
+        (switch-service.provides-to.acquirer-service.yaml, operation capture), retried
+        until confirmed. Only captured payments go in the clearing file.
+        Idempotent: capturing a CAPTUREE payment returns the same 200.
+      operationId: capturePayment
+      x-sprint: 2
+      x-tickets: [CFL-113]
+      responses:
+        '200':
+          description: Payment captured (status CAPTUREE)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentResponse' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Status is not AUTORISEE (INVALID_STATUS_TRANSITION)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+
+components:
+  parameters:
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TerminalId:
+      name: terminalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Not this merchant (FORBIDDEN)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: Conflict
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+
+  schemas:
+    MerchantStatus:
+      type: string
+      enum: [ACTIVE, SUSPENDED]
+
+    TerminalType:
+      type: string
+      enum: [CARD, QR]
+
+    TerminalStatus:
+      type: string
+      enum: [ACTIVE, BLOCKED]
+
+    MerchantCreateRequest:
+      type: object
+      required: [name, legalId]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        legalId:
+          type: string
+          maxLength: 64
+        status:
+          allOf:
+            - $ref: '#/components/schemas/MerchantStatus'
+          description: Defaults to ACTIVE when omitted.
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Reference to users.id (user-service). No cross-DB foreign key.
+
+    MerchantUpdateRequest:
+      type: object
+      required: [name, legalId, status]
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        legalId:
+          type: string
+          maxLength: 64
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+
+    MerchantResponse:
+      type: object
+      required: [id, name, legalId, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        legalId:
+          type: string
+        status:
+          $ref: '#/components/schemas/MerchantStatus'
+        ownerUserId:
+          type: string
+          format: uuid
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    TerminalCreateRequest:
+      type: object
+      required: [label, type]
+      properties:
+        label:
+          type: string
+          maxLength: 120
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          allOf:
+            - $ref: '#/components/schemas/TerminalStatus'
+          description: Defaults to ACTIVE when omitted.
+
+    TerminalUpdateRequest:
+      type: object
+      required: [label, type, status]
+      properties:
+        label:
+          type: string
+          maxLength: 120
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          $ref: '#/components/schemas/TerminalStatus'
+
+    TerminalAttachRequest:
+      type: object
+      required: [merchantId]
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+
+    TerminalResponse:
+      type: object
+      required: [id, merchantId, label, type, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        label:
+          type: string
+        type:
+          $ref: '#/components/schemas/TerminalType'
+        status:
+          $ref: '#/components/schemas/TerminalStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    MerchantTransactionRow:
+      type: object
+      required: [transactionId, reference, createdAt, maskedPan, channel, status, amountMinor, currency]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        reference:
+          type: string
+          pattern: '^TX-[0-9A-F]{8}$'
+          description: '"TX-" + first 8 hex characters of transactionId, upper case.'
+        createdAt: { type: string, format: date-time }
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        terminalId: { type: string, format: uuid }
+        terminalLabel: { type: string }
+        channel:
+          type: string
+          enum: [ECOMMERCE, TERMINAL, WALLET_QR]
+        status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+        refusalCode:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/RefusalCode'
+          description: Only when status is REFUSEE.
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+
+    MerchantTransactionPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/MerchantTransactionRow' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+
+    MerchantTransactionDetail:
+      allOf:
+        - $ref: '#/components/schemas/MerchantTransactionRow'
+        - type: object
+          required: [capturedMinor, refundedMinor, timeline, refunds]
+          properties:
+            authorizationCode: { type: string }
+            capturedMinor: { type: integer, format: int64, minimum: 0 }
+            refundedMinor: { type: integer, format: int64, minimum: 0 }
+            timeline:
+              type: array
+              description: Status changes received, oldest first, plus one entry per refund.
+              items:
+                type: object
+                required: [status, at]
+                properties:
+                  status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+                  at: { type: string, format: date-time }
+                  detail: { type: string }
+            refunds:
+              type: array
+              description: Empty until Sprint 3 (refunds).
+              items:
+                type: object
+                required: [refundId, createdAt, status, amountMinor]
+                properties:
+                  refundId: { $ref: './common/common.yaml#/components/schemas/RefundId' }
+                  createdAt: { type: string, format: date-time }
+                  status: { type: string, enum: [REMBOURSEE, REFUSEE] }
+                  amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+
+    DailyStatement:
+      type: object
+      required: [date, capturedMinor, capturedCount, refundedMinor, refundedCount, netMinor, lines]
+      properties:
+        date: { type: string, format: date }
+        capturedMinor: { type: integer, format: int64, minimum: 0 }
+        capturedCount: { type: integer, minimum: 0 }
+        refundedMinor: { type: integer, format: int64, minimum: 0 }
+        refundedCount: { type: integer, minimum: 0 }
+        netMinor:
+          type: integer
+          format: int64
+          description: capturedMinor - refundedMinor (what the clearing pays the merchant).
+        lines:
+          type: array
+          items:
+            type: object
+            required: [at, reference, type, status, signedMinor]
+            properties:
+              at: { type: string, format: date-time }
+              reference: { type: string }
+              type: { type: string, enum: [PAYMENT, REFUND] }
+              maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+              status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+              signedMinor:
+                type: integer
+                format: int64
+                description: Positive for money collected, negative for a refund, 0 when no money moved.
+
+    MerchantDashboard:
+      type: object
+      required: [revenueTodayMinor, transactionsToday, pendingToday, acceptanceRatePct, refundsTodayMinor, refundsTodayCount, activeTerminals, last7Days, statusMix, latest]
+      properties:
+        revenueTodayMinor: { type: integer, format: int64, minimum: 0, description: Captured today. }
+        revenueTrendPct: { type: integer, description: Versus the same day last week. Absent if no data. }
+        transactionsToday: { type: integer, minimum: 0 }
+        pendingToday: { type: integer, minimum: 0, description: EN_ATTENTE + OTP_REQUIRED. }
+        acceptanceRatePct:
+          type: string
+          pattern: '^[0-9]{1,3}(\.[0-9])?$'
+          description: Accepted / (accepted + refused), one decimal, as a string (no float).
+        refundsTodayMinor: { type: integer, format: int64, minimum: 0 }
+        refundsTodayCount: { type: integer, minimum: 0 }
+        activeTerminals: { type: integer, minimum: 0 }
+        last7Days:
+          type: array
+          items:
+            type: object
+            required: [date, amountMinor]
+            properties:
+              date: { type: string, format: date }
+              amountMinor: { type: integer, format: int64, minimum: 0 }
+        statusMix:
+          type: array
+          items:
+            type: object
+            required: [status, count]
+            properties:
+              status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+              count: { type: integer, minimum: 0 }
+        latest:
+          type: array
+          maxItems: 10
+          items: { $ref: '#/components/schemas/MerchantTransactionRow' }
+
+    PaymentResponse:
+      type: object
+      description: Same shape as the payment module's existing response (POST/GET /api/acquirer/payments).
+      required: [transactionId, status, amountMinor, currency, respondedAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+        refusalCode: { $ref: './common/common.yaml#/components/schemas/RefusalCode' }
+        authorizationCode: { type: string }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        respondedAt: { type: string, format: date-time }
+
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: string

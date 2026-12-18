@@ -1,0 +1,280 @@
+# =============================================================================
+#  CONTRACT: issuer-service PROVIDES TO cardholder-app
+#  Team C: issuer-service, module authorization (P5 Btissam)
+#  ◀──calls── cardholder-app (Angular + Ionic, P6 Soufiane), through the gateway
+#  x-sprint on each operation = sprint where it is coded.
+#  Replaces ISS-01, ISS-02, ISS-03 and ISS-06 of cartati-team-c/MISSING-ENDPOINTS.md.
+# =============================================================================
+#  WHO OWNS AN ACCOUNT?
+#    issuer_db.accounts gets an owner column (new migration by P5): owner_user_id =
+#    users.id of the cardholder, given when the account is opened (openAccount).
+#    Every CLIENT call checks owner_user_id = X-User-Id (set by the gateway from the
+#    JWT), else 403 FORBIDDEN. AGENT and ADMIN may read any account: the role is not
+#    forwarded by the gateway yet (CFL-59 follow-up, P7 Mouad), so for now only the
+#    owner check is required.
+#
+#  MONEY: integer cents. Business refusals are 422 with a service code
+#  (INSUFFICIENT_FUNDS, MAX_BALANCE_EXCEEDED, ACCOUNT_CLOSED): common.yaml allows a
+#  code specific to one service.
+#
+#  STATUS: Sprint 2 version (0.1.0, first version). Approved state = tag contracts-sprint-2.
+#  To approve by P5 Btissam (provider) and P6 Soufiane (consumer).
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — issuer-service provides to cardholder-app
+  version: 0.1.0
+  description: |
+    Provider: issuer-service, module authorization (Team C, P5). Consumer: cardholder-app (Team C, P6),
+    through the gateway (routes /api/issuer/accounts/**, /api/issuer/prepaid/**, /api/issuer/otp/**).
+
+servers:
+  - url: http://localhost:8080   # through the gateway
+
+paths:
+
+  /api/issuer/accounts:
+    post:
+      operationId: openAccount
+      summary: Open an account (current or prepaid) for a cardholder. AGENT / ADMIN.
+      description: |
+        The gateway already reserves POST /api/issuer/accounts/** to AGENT and ADMIN.
+        Balance starts at 0. The returned id is the accountId given to card-service
+        when the card is issued (POST /api/cards). For a prepaid card (CFL-120), the
+        agent opens a PREPAID account first, then issues the card on it.
+        Idempotency-Key: a retry with the same key returns the same account.
+      x-sprint: 2
+      x-tickets: [CFL-75, CFL-120]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OpenAccountRequest' }
+      responses:
+        '201':
+          description: Account opened
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/issuer/accounts/{accountId}:
+    get:
+      operationId: getAccount
+      summary: Balance, hold and available amount of one account (ISS-02)
+      description: |
+        The app takes each card's accountId from card-service
+        (GET /api/cardholders/{id}/cards) and asks this endpoint.
+        availableMinor = balanceMinor - holdMinor (money reserved by payments not captured yet).
+      x-sprint: 1
+      x-tickets: [CFL-75, CFL-76]
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/issuer/prepaid/{cardId}/topup:
+    post:
+      operationId: topUpPrepaid
+      summary: Move money from a current account to a prepaid card (ISS-03)
+      description: |
+        Sprint 2 (CFL-121). In ONE local transaction, both accounts locked in a fixed
+        order (smaller id first, no deadlock): debit the source, credit the prepaid
+        account, write the ledger entries and the outbox row card.operation.recorded
+        (type TOPUP, status CREDITEE, operationId = topupId).
+        Limit by identification level: the prepaid balance after the top-up must not
+        exceed maxBalanceMinor of the card (card_snapshots, from card.status.changed).
+        Both accounts must belong to X-User-Id.
+        Idempotency-Key is the topupId: same key → same answer, no second credit;
+        same key with other data → 409 IDEMPOTENCY_CONFLICT.
+        A payment and a top-up at the same time must leave a right balance (CFL-124).
+      x-sprint: 2
+      x-tickets: [CFL-121, CFL-124]
+      parameters:
+        - name: cardId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TopUpRequest' }
+      responses:
+        '200':
+          description: Top-up done (or already done with this key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TopUpResponse' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: |
+            INSUFFICIENT_FUNDS (source available amount too low),
+            MAX_BALANCE_EXCEEDED (identification level limit), ACCOUNT_CLOSED (prepaid closed)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  /api/issuer/otp/pending:
+    get:
+      operationId: getPendingOtp
+      summary: The OTP challenge waiting for the caller, if any (ISS-06)
+      description: |
+        Simplified 3-D Secure: no SMS in this project, the app shows the code.
+        Returns the newest pending, non-expired challenge of a card owned by X-User-Id.
+        The code is shown only to its owner and is NEVER logged. It is kept in clear
+        only until it is used or expires (short TTL), next to its HMAC.
+      x-sprint: 1
+      x-tickets: [CFL-81]
+      responses:
+        '200':
+          description: A challenge is pending
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingOtpResponse' }
+        '204':
+          description: Nothing pending
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+
+components:
+  parameters:
+    AccountId:
+      name: accountId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: UUID created by the app once per user action (a double click cannot act twice).
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: VALIDATION_ERROR or MALFORMED_REQUEST
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+    Unauthenticated:
+      description: No X-User-Id (UNAUTHENTICATED)
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+    Forbidden:
+      description: Not the caller's account or card, or role not allowed (FORBIDDEN)
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+    NotFound:
+      description: Unknown account or card (NOT_FOUND)
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+    Conflict:
+      description: Same Idempotency-Key with other data (IDEMPOTENCY_CONFLICT)
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  schemas:
+
+    AccountType:
+      type: string
+      enum: [CHECKING, PREPAID]
+      description: Same values as issuer_db.accounts.account_type.
+
+    OpenAccountRequest:
+      type: object
+      required: [ownerUserId, type]
+      properties:
+        ownerUserId:
+          type: string
+          format: uuid
+          description: users.id of the cardholder (card_holders.user_id in card-service).
+        type: { $ref: '#/components/schemas/AccountType' }
+        currency:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/Currency'
+          description: Defaults to MAD.
+
+    AccountResponse:
+      type: object
+      required: [id, type, status, balanceMinor, holdMinor, availableMinor, currency]
+      properties:
+        id: { type: string, format: uuid }
+        type: { $ref: '#/components/schemas/AccountType' }
+        status:
+          type: string
+          enum: [ACTIVE, CLOSED]
+        balanceMinor: { type: integer, format: int64 }
+        holdMinor: { type: integer, format: int64, minimum: 0 }
+        availableMinor: { type: integer, format: int64, description: balanceMinor - holdMinor }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+
+    TopUpRequest:
+      type: object
+      required: [sourceAccountId, amountMinor, currency]
+      properties:
+        sourceAccountId: { type: string, format: uuid }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+
+    TopUpResponse:
+      type: object
+      required: [topupId, cardId, amountMinor, prepaidBalanceMinor, sourceAvailableMinor, createdAt]
+      properties:
+        topupId:
+          type: string
+          format: uuid
+          description: The Idempotency-Key. operationId of the card.operation.recorded event.
+        cardId: { type: string, format: uuid }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        prepaidBalanceMinor: { type: integer, format: int64, minimum: 0 }
+        sourceAvailableMinor: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+
+    PendingOtpResponse:
+      type: object
+      required: [transactionId, code, amountMinor, currency, maskedPan, expiresAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          description: Shown to the owner only. Never logged.
+        merchantId: { type: string }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        expiresAt: { type: string, format: date-time }

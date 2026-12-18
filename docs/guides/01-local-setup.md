@@ -43,8 +43,8 @@ The teams never call each other's code directly: they talk only through the **co
 ```
 cartati-platform/
 ├── contracts/                       ← THE agreement between teams. Code must follow it
-│   ├── acquirer-switch.yaml         ← API Team A calls on Team B (authorize, status, reversal, refund)
-│   ├── switch-issuer.yaml           ← API Team B calls on Team C
+│   ├── switch-service.provides-to.acquirer-service.yaml ← API Team A calls on Team B (authorize, status, reversal, refund)
+│   ├── issuer-service.provides-to.switch-service.yaml   ← API Team B calls on Team C
 │   ├── common/common.yaml           ← shared pieces: statuses, refusal codes, money, error format
 │   ├── clearing-file.schema.json    ← format of the end-of-day file (B produces it, C reads it)
 │   ├── events/README.md             ← RabbitMQ events: names and content
@@ -153,7 +153,7 @@ cartati-team-a/
 │   │   │   ├── web/         ← POST /payments, GET /payments/{transactionId}, cancel before capture, capture
 │   │   │   ├── service/     ← create the payment (generates transactionId), status changes, 5 s timeout → EN_ATTENTE, polling
 │   │   │   ├── domain/      ← Payment, PaymentStatusHistory, OutboxEvent
-│   │   │   ├── client/      ← SwitchClient: calls acquirer-switch.yaml (authorize, status, reversal)
+│   │   │   ├── client/      ← SwitchClient: calls switch-service.provides-to.acquirer-service.yaml (authorize, status, reversal)
 │   │   │   └── messaging/   ← publishes transaction.status.changed (read by the merchant module)
 │   │   └── merchant/  (P2 Mohamed)          ← the merchant's space: transactions, refunds, statements
 │   │       ├── web/         ← merchants, terminals, transactions list, POST refunds, daily statement
@@ -180,11 +180,11 @@ cartati-team-b/
 │   ├── switch-service/  (8084)              ← the heart, database switch_db
 │   │   ├── src/main/java/com/cartati/switching/   ← "switching", because "switch" is a Java keyword
 │   │   │   ├── routing/   (P3 Azar)         ← routes every request from A to the right issuer C
-│   │   │   │   ├── web/         ← implements acquirer-switch.yaml: authorizations, status, reversals, refunds
+│   │   │   │   ├── web/         ← implements switch-service.provides-to.acquirer-service.yaml: authorizations, status, reversals, refunds
 │   │   │   │   │                  + POST /api/admin/fault-mode (ENSEIGNANT role only)
 │   │   │   │   ├── service/     ← BIN routing, journal, idempotency, 3 s timeout → automatic reversal, fault rules
 │   │   │   │   ├── domain/      ← Issuer, BinRoute, SwitchTransaction (journal), Reversal, SwitchRefund, FaultRule
-│   │   │   │   └── client/      ← IssuerClient (switch-issuer.yaml, Resilience4j), FraudClient
+│   │   │   │   └── client/      ← IssuerClient (issuer-service.provides-to.switch-service.yaml, Resilience4j), FraudClient
 │   │   │   └── clearing/  (P4 Safia)        ← end of day: builds the clearing file from the journal
 │   │   │                                      batch per date, items, publishes clearing.file.ready, download endpoint
 │   │   └── src/main/resources/db/migration/routing/ (V1–V99) and clearing/ (V100+)
@@ -210,7 +210,7 @@ cartati-team-c/
 │   ├── issuer-service/  (8087)              ← the cardholder's bank, database issuer_db
 │   │   ├── src/main/java/com/cartati/issuer/
 │   │   │   ├── authorization/  (P5 Btissam) ← accepts or refuses, holds the money
-│   │   │   │   ├── web/         ← implements switch-issuer.yaml: authorizations, OTP resubmit, reversals, refunds, top-ups
+│   │   │   │   ├── web/         ← implements issuer-service.provides-to.switch-service.yaml: authorizations, OTP resubmit, reversals, refunds, top-ups
 │   │   │   │   ├── service/     ← decision: card OK + balance + limits, then debit, in ONE locked transaction; OTP; reversals
 │   │   │   │   ├── domain/      ← Account, Authorization, LedgerEntry, OtpChallenge, DailySpend, Topup, CardSnapshot
 │   │   │   │   ├── client/      ← CardClient: live card check (status, CVV, expiry) for each authorization

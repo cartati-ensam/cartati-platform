@@ -79,7 +79,7 @@ Présents **uniquement** quand `status = REFUSEE`. Les frontends affichent le li
 | `SUSPICION_FRAUDE` | Paiement refusé pour raison de sécurité | fraud-service a répondu `DENY` (fréquence, montant, pays). Le motif exact n'est **pas** montré au client | switch-service (B) | Non |
 | `BANQUE_INDISPONIBLE` | Banque momentanément indisponible, réessayez | L'émetteur n'a pas répondu dans les 3 s (timeout → reversal) ou est hors service | switch-service (B) | Oui |
 
-Correspondance détaillée card-service → code de refus : voir l'en-tête de `contracts/issuer-card.yaml`.
+Correspondance détaillée card-service → code de refus : voir l'en-tête de `contracts/card-service.provides-to.issuer-service.yaml`.
 
 ## 4. Points à trancher à l'atelier contrats
 

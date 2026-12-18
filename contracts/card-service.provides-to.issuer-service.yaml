@@ -1,5 +1,7 @@
 # =============================================================================
-#  CONTRACT: Team C internal — issuer-service ──calls──▶ card-service
+#  CONTRACT: card-service PROVIDES TO issuer-service (Team C internal)
+#  card-service (P6 Soufiane) ◀──calls── issuer-service, module authorization (P5 Btissam)
+#  Former name: issuer-card.yaml. x-sprint on each operation = sprint where it is coded.
 # =============================================================================
 #  WHAT IS THIS FILE?
 #    The LIVE card check (CFL-39). For every authorization, issuer-service
@@ -62,8 +64,12 @@
 #    VIRTUAL_WRONG_MERCHANT    → CARTE_BLOQUEE
 #    timeout / 5xx             → BANQUE_INDISPONIBLE (200 + REFUSEE, answered at once by issuer-service)
 #
-#  STATUS: DRAFT v0.1.0 (CFL-39). Becomes official when tagged with the other
-#  contracts (contracts-v1.0). Only Team C must approve it (P5 + P6).
+#  SPRINT 2: no new endpoint. card-service fills the VIRTUAL_* results from
+#  virtual_cards (CFL-126 creates them, CFL-128 checks them). The issuer maps
+#  them with the table above (CFL-129 for a card expiring mid-authorization).
+#
+#  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
+#  Only Team C must approve it (P5 + P6).
 #
 #  DECISIONS (with P6):
 #    - CARTE_INCONNUE and CVV_INVALIDE are added to common.yaml RefusalCode,
@@ -76,8 +82,8 @@
 openapi: 3.0.3
 
 info:
-  title: CARTATI — Issuer → Card (internal card check)
-  version: 0.1.0
+  title: CARTATI — card-service provides to issuer-service (internal card check)
+  version: 0.2.0
   description: |
     Provider: card-service (Team C, P6). Consumer: issuer-service (Team C, P5).
     Internal: not exposed through the gateway.
@@ -99,6 +105,10 @@ paths:
       description: |
         Called by issuer-service for every authorization, before any money moves.
         Read-only and idempotent. Answers in under 500 ms; past that, the issuer refuses the payment.
+        Sprint 2 (CFL-128): the VIRTUAL_* results are returned for a VIRTUAL card,
+        checked after the CLASSIC checks, in the enum order.
+      x-sprint: 1
+      x-tickets: [CFL-39, CFL-128]
       requestBody:
         required: true
         content:
