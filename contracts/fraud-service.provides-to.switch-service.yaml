@@ -18,8 +18,11 @@
 #      classic card: fraud 300 + issuer 2000 + switch overhead 200 = 2500 ms
 #      wallet      : fraud 300 + token 500 + issuer 2000 + overhead 200 = 3000 ms
 #    On timeout, 5xx or network error the switch REFUSES the payment with
-#    refusalCode SUSPICION_FRAUDE. Never accepted by default, never a debit,
-#    no reversal needed (the issuer was not called).
+#    refusalCode BANQUE_INDISPONIBLE: a technical failure, not a suspicion, so
+#    the merchant knows it may retry and the fraud figures stay right.
+#    Never accepted by default, never a debit, no reversal needed (the issuer
+#    was not called). SUSPICION_FRAUDE is only for a DENY answer.
+#    (Changed in 0.2.1: was SUSPICION_FRAUDE in CFL-25.)
 #
 #  RULES
 #    - Idempotent on transactionId: same transactionId + same data = same
@@ -33,7 +36,9 @@
 #
 #  TOKEN RESOLVE (wallet, BONUS): see the resolve operation below. The real PAN is
 #  sent only in its response; a cryptogram is single use; idempotent on transactionId.
-#  On timeout or error the switch refuses with SUSPICION_FRAUDE.
+#  On timeout, 5xx or network error the switch refuses with BANQUE_INDISPONIBLE.
+#  On a refused token (TOKEN_UNKNOWN, CRYPTOGRAM_REPLAYED, TOKEN_EXPIRED,
+#  TOKEN_REVOKED, CRYPTOGRAM_INVALID) it refuses with SUSPICION_FRAUDE.
 #
 #  STATUS: approved in CFL-25 (PR #27). Sprint 2 version 0.2.0 = same content,
 #  new file name + x-sprint. Approved state = tag contracts-sprint-2.
@@ -43,11 +48,11 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — fraud-service provides to switch-service
-  version: 0.2.0
+  version: 0.2.1
   description: |
     Provider: fraud-service, modules detection and token (Team B, P4). Consumer: switch-service,
     module routing (Team B, P3).
-    Timeouts: evaluate 300 ms, resolve 500 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
+    Timeouts: evaluate 300 ms, resolve 500 ms. On timeout or error the switch refuses with BANQUE_INDISPONIBLE.
 
 servers:
   - url: http://localhost:8089   # fraud-service port when run locally
@@ -61,7 +66,8 @@ paths:
       summary: Evaluate a transaction. Idempotent on transactionId.
       description: |
         Timeout budget (switch): max 300 ms. Response time target: < 100 ms.
-        On timeout or error the switch refuses with SUSPICION_FRAUDE.
+        On timeout, 5xx or network error the switch refuses with BANQUE_INDISPONIBLE.
+        On DENY it refuses with SUSPICION_FRAUDE.
       x-sprint: 1
       x-tickets: [CFL-99]
       x-timeout-ms: 300
@@ -137,8 +143,10 @@ paths:
       operationId: resolveToken
       summary: Token + cryptogram -> real card number. Single-use cryptogram.
       description: |
-        Timeout budget (switch): max 500 ms. On timeout or error the switch
-        refuses the payment. Idempotent on transactionId.
+        Timeout budget (switch): max 500 ms. Idempotent on transactionId.
+        The switch refuses the payment:
+          - timeout, 5xx or network error → BANQUE_INDISPONIBLE;
+          - 404 / 409 / 422 (token refused) → SUSPICION_FRAUDE.
         Service-specific error codes: TOKEN_UNKNOWN, CRYPTOGRAM_REPLAYED,
         TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID.
       x-sprint: 2

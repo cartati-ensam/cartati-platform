@@ -111,6 +111,7 @@ services:
       DB_HOST: postgres
       DB_USERNAME: switch
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      PAN_HASH_KEY: ${PAN_HASH_KEY:?set PAN_HASH_KEY in .env}   # HMAC key of panHash sent to fraud-service
     depends_on: *needs-db-and-rabbit
 
   fraud-service:   # modules: detection (P4 Safia), token (P4 Safia, bonus)
