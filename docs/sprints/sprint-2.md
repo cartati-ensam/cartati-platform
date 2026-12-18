@@ -37,12 +37,14 @@ Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/READM
 | | CFL-121 | exposes `POST /api/issuer/prepaid/{cardId}/topup` | issuer-service.provides-to.cardholder-app · `topUpPrepaid` |
 | | CFL-120 (with P6) | exposes `POST /api/issuer/accounts` (open a PREPAID account) | issuer-service.provides-to.cardholder-app · `openAccount` |
 | | CFL-123 (with P6) | exposes `POST /internal/v1/accounts/{accountId}/close` (proposal) | issuer-service.provides-to.card-service · `closeAccount` |
+| | CFL-156 | exposes `POST /api/issuer/accounts/{accountId}/deposits` and `GET /api/issuer/cards/{cardId}/usage` | issuer-service.provides-to.cardholder-app · `depositCash`, `getCardUsage` |
 | | all | publishes `card.operation.recorded` (REVERSAL, TOPUP), consumes `card.status.changed` | events/ |
 | **P6 Soufiane** (card-service + app) | CFL-120 | exposes `POST /api/cards` with `productType: PREPAID` on an account from `openAccount` | Swagger of card-service |
 | | CFL-123 | calls `closeAccount`, then closes the card and publishes `card.status.changed` (`CLOSED`) | issuer-service.provides-to.card-service · `closeAccount` |
 | | CFL-126, CFL-127 | exposes `POST /api/cards/virtual` (CRD-03) + the app screen | Swagger of card-service |
 | | CFL-128 | exposes the `VIRTUAL_*` results of `POST /internal/v1/cards/verify` | card-service.provides-to.issuer-service · `verifyCard` |
 | | CFL-121 (app) | calls `topUpPrepaid` from the app | issuer-service.provides-to.cardholder-app · `topUpPrepaid` |
+| | CFL-156 (app) | calls `depositCash` (agent screens G-03, G-04) and `getCardUsage` (C-03, C-04) | issuer-service.provides-to.cardholder-app · `depositCash`, `getCardUsage` |
 | **P7 Mouad** (issuer · reconciliation, platform) | CFL-124 | no endpoint: test of a top-up and a payment at the same time | uses `topUpPrepaid` + `authorize` |
 | | CFL-104 | no endpoint: fault sheets of Team C | — |
 | **PM** (project manager) | CFL-94 | scenario "issuer timeout → automatic reversal" | switch-service.provides-to.teacher · `setFault` (`BANQUE_LENTE`) |
@@ -59,4 +61,5 @@ Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/READM
 | merchant transactions, statement, dashboard, capture | P1 Hanane, P2 Mohamed |
 | accounts, top-up, pending OTP (new file; adds an owner column to `accounts`) | P5 Btissam, P6 Soufiane |
 | close a prepaid account (new file) | P5 Btissam, P6 Soufiane |
+| cash deposit and card usage (CFL-156, version 0.2.0 of the accounts file) | P5 Btissam, P6 Soufiane |
 | reversal and authorization rules (CFL-88, CFL-89, CFL-129) | P3 Azar, P5 Btissam |
