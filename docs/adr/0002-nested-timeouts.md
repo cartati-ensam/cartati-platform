@@ -24,7 +24,7 @@ The acquirer never shows AUTORISEE without a confirmed answer; no double debit o
 
 The switch also calls fraud-service, module `detection`, and, for wallet payments,
 fraud-service, module `token`, before calling the issuer (ADR-0004). The 3 s of the switch are
-end to end (see `switch-issuer.yaml`): the calls are sequential and add up.
+end to end (see `issuer-service.provides-to.switch-service.yaml`): the calls are sequential and add up.
 
 | Call | Timeout |
 |---|---|
@@ -42,4 +42,4 @@ accepted by default, never a debit, no reversal (the issuer was not called).
 Why 300 ms for fraud and not 500 ms: with 500 ms a wallet payment would need 3200 ms, above the
 3 s budget. fraud-service targets < 100 ms, so 300 ms is a safety limit.
 
-Contracts: `switch-fraud.yaml`, `switch-token.yaml`.
+Contracts: `fraud-service.provides-to.switch-service.yaml`, `fraud-service.provides-to.card-service.yaml`.

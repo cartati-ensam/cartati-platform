@@ -1,10 +1,13 @@
 # =============================================================================
-#  CONTRACT: Team B (switch-service) ──calls──▶ Team C (issuer-service)
+#  CONTRACT: issuer-service PROVIDES TO switch-service
+#  Team C (issuer-service, module authorization, P5 Btissam) ◀──calls── Team B
+#  (switch-service, module routing, P3 Azar)
+#  Former name: switch-issuer.yaml. x-sprint on each operation = sprint where it is coded.
 # =============================================================================
 #  WHAT IS THIS FILE?
 #    The API that the ISSUER (the cardholder's bank) offers to the switch.
 #    Team C implements it, Team B calls it. Same structure as
-#    acquirer-switch.yaml on purpose: the switch mostly forwards the request
+#    switch-service.provides-to.acquirer-service.yaml on purpose: the switch mostly forwards the request
 #    it received from the acquirer, to the bank that owns the card.
 #
 #  WHEN IS IT USED IN THE PAYMENT?
@@ -31,8 +34,16 @@
 #      race) must be remembered, so the late authorization is refused.
 #    - Never log the PAN, CVV or OTP.
 #
-#  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
-#  This file is the CFL-25 proposal and still needs Team B + Team C approval.
+#  SPRINT 2 (failures handled)
+#    - authorize: one debit per transactionId, answer < 2 s measured (CFL-89).
+#    - reversal: idempotent, also when it arrives before the authorization (CFL-88);
+#      sent by the switch after its 3 s timeout, with retry (CFL-86).
+#    - balance locked in one local transaction, no double debit (CFL-78).
+#    - prepaid card: never a negative balance → REFUSEE + SOLDE_INSUFFISANT (CFL-122).
+#    - virtual card expiring during an authorization (CFL-129): see authorize.
+#    No new endpoint in Sprint 2: the work is behind the existing ones.
+#
+#  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
 #  The issuer also publishes card.operation.recorded through its outbox after
 #  each decision/ledger movement; that event is defined separately under
 #  contracts/events and is not an HTTP response.
@@ -41,11 +52,10 @@
 openapi: 3.0.3
 
 info:
-  title: CARTATI — Switch → Issuer
-  version: 0.1.0
+  title: CARTATI — issuer-service provides to switch-service
+  version: 0.2.0
   description: |
     Provider: issuer-service (Team C). Consumer: switch-service (Team B).
-    DRAFT — CFL-25 proposal, to be approved by Team B and Team C in Sprint 0.
     The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
     after that it decides BANQUE_INDISPONIBLE and sends a reversal. The issuer
     does not expose bank-unavailable as an HTTP 503 on this contract. If the
@@ -110,7 +120,20 @@ paths:
         expiry and CVV; a blocked, expired, unknown or CVV-invalid card is refused.
         The balance debit and its ledger entry are one local locked transaction.
         The ledger operationId for an authorization is transactionId.
+
+        Sprint 2:
+        - CFL-89: two identical requests at the same time → one debit; the
+          second waits for the first (UNIQUE transaction_id) and returns its response.
+        - CFL-122: PREPAID account → never below 0, else REFUSEE + SOLDE_INSUFFISANT.
+        - CFL-129: the card check (card-service) is the moment the virtual card's
+          validity is decided. A virtual card that expires after that check, while
+          the authorization is still running, keeps the decision; the issuer
+          documents and tests this. A late retry of the SAME transactionId returns
+          the stored decision; a NEW transactionId is checked again and refused
+          (CARTE_EXPIREE).
       x-timeout-ms: 3000
+      x-sprint: 1
+      x-tickets: [CFL-74, CFL-89, CFL-122, CFL-129]
       x-issuer-response-budget-ms: 2000
       x-card-check-response-budget-ms: 500
       requestBody:
@@ -153,7 +176,18 @@ paths:
         the issuer must remember it and refuse a later authorization with the
         same transactionId. Repeating a reversal is safe. The ledger
         operationId for a reversal is the transactionId.
+
+        Sprint 2 (CFL-88): the answer is always 200 with status ANNULEE:
+        - authorization found AUTORISEE → hold released, ledger REVERSAL, event
+          card.operation.recorded (REVERSAL / ANNULEE);
+        - authorization REFUSEE or already ANNULEE → nothing moves;
+        - no authorization yet → a "reversed" marker is stored for this
+          transactionId; a later authorization with it is answered REFUSEE and
+          debits nothing.
+        The switch retries until it gets a 200 (CFL-86).
       x-timeout-ms: 3000
+      x-sprint: 2
+      x-tickets: [CFL-86, CFL-88]
       x-issuer-response-budget-ms: 2000
       parameters:
         - name: transactionId
@@ -184,6 +218,7 @@ paths:
         switch may use it after a timeout while the payment remains pending;
         an absent transaction is returned as 404.
       x-timeout-ms: 3000
+      x-sprint: 1
       parameters:
         - name: transactionId
           in: path
@@ -216,6 +251,8 @@ paths:
         refundId returns the stored response without a second credit. Reusing a
         refundId with different transaction or amount data returns 409.
       x-timeout-ms: 3000
+      x-sprint: 3
+      x-tickets: [CFL-110]
       x-issuer-response-budget-ms: 2000
       requestBody:
         required: true

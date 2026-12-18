@@ -1,0 +1,107 @@
+# =============================================================================
+#  CONTRACT: fraud-service PROVIDES TO card-service (mobile wallet, BONUS)
+#  Team B: fraud-service, module token (P4 Safia) ◀──calls── card-service (Team C, P6 Soufiane)
+#  Former name: the create and revoke part of switch-token.yaml (CFL-25, PR #27).
+#  Token resolve (called by the switch): fraud-service.provides-to.switch-service.yaml.
+#  x-sprint on each operation = sprint where it is coded.
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    When a cardholder adds a card to the wallet, card-service asks the token
+#    module for a token. The real card number never stays on the phone.
+#
+#  TIMEOUTS: create and revoke 1000 ms (not on the payment path).
+#
+#  RULES
+#    - The real PAN is stored encrypted in fraud_db (token tables). It is sent
+#      only in the creation request (and in the resolve response to the switch).
+#      Never logged.
+#
+#  STATUS: approved in CFL-25 (PR #27). Sprint 2 version 0.2.0 = same content,
+#  new file name + x-sprint. Approved state = tag contracts-sprint-2.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — fraud-service provides to card-service (wallet tokens)
+  version: 0.2.0
+  description: |
+    Provider: fraud-service, module token (Team B, P4). Consumer: card-service (Team C, P6).
+    Timeouts: create and revoke 1000 ms.
+
+servers:
+  - url: http://localhost:8089   # fraud-service port (module token) when run locally
+
+paths:
+
+  # ── 1. Create a token (add a card to the wallet) ───────────────────────────
+  /api/tokens:
+    post:
+      operationId: createToken
+      summary: Create a token for a card. Called by card-service.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 2
+      x-tickets: [CFL-131]
+      x-timeout-ms: 1000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenCreateRequest' }
+      responses:
+        '201':
+          description: Token created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenCreateResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 3. Revoke a token ──────────────────────────────────────────────────────
+  /api/tokens/{token}/revoke:
+    post:
+      operationId: revokeToken
+      summary: Revoke a token. Idempotent.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 2
+      x-tickets: [CFL-131]
+      x-timeout-ms: 1000
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Revoked (or already revoked)
+        '404':
+          description: Unknown token (code TOKEN_UNKNOWN)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+
+    TokenCreateRequest:
+      type: object
+      required: [cardId, pan, issuerId, deviceId]
+      properties:
+        cardId: { type: string, format: uuid }
+        pan:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          writeOnly: true
+          description: Full PAN — transported only, stored encrypted, never logged.
+        issuerId: { type: string, minLength: 1 }
+        deviceId: { type: string, minLength: 1 }
+
+    TokenCreateResponse:
+      type: object
+      required: [token, expiresAt]
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }

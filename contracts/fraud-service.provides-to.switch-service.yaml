@@ -1,11 +1,16 @@
 # =============================================================================
-#  CONTRACT: Team B, switch-service (module routing) ──calls──▶ fraud-service (module detection)
+#  CONTRACT: fraud-service PROVIDES TO switch-service
+#  Team B: fraud-service, modules detection and token (P4 Safia)
+#  ◀──calls── switch-service, module routing (P3 Azar)
+#  Former names: switch-fraud.yaml (detection) + the resolve part of switch-token.yaml.
+#  Token creation and revocation: fraud-service.provides-to.card-service.yaml.
+#  x-sprint on each operation = sprint where it is coded.
 # =============================================================================
 #  WHAT IS THIS FILE?
 #    The API of fraud-service, module detection (P4, port 8089), called by the
 #    switch (P3) for every authorization, BEFORE the switch calls the issuer.
 #
-#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as switch-issuer.yaml)
+#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as issuer-service.provides-to.switch-service.yaml)
 #    switch -> fraud /evaluate : 300 ms.
 #    fraud-service itself must answer in < 100 ms (indexed queries only,
 #    no outgoing call), so 300 ms is a safety limit, not a normal duration.
@@ -26,19 +31,23 @@
 #      never from the code. Same PAN = same hash. fraud-service never needs the key.
 #    - Never log panHash together with other card data.
 #
-#  STATUS: DRAFT v0.1.0. Becomes official when tagged contracts-v1.0.
+#  TOKEN RESOLVE (wallet, BONUS): see the resolve operation below. The real PAN is
+#  sent only in its response; a cryptogram is single use; idempotent on transactionId.
+#  On timeout or error the switch refuses with SUSPICION_FRAUDE.
+#
+#  STATUS: approved in CFL-25 (PR #27). Sprint 2 version 0.2.0 = same content,
+#  new file name + x-sprint. Approved state = tag contracts-sprint-2.
 # =============================================================================
 
 openapi: 3.0.3
 
 info:
-  title: CARTATI — Switch → Fraud (detection)
-  version: 0.1.0
+  title: CARTATI — fraud-service provides to switch-service
+  version: 0.2.0
   description: |
-    Provider: fraud-service, module detection (Team B, P4). Consumer: switch-service,
+    Provider: fraud-service, modules detection and token (Team B, P4). Consumer: switch-service,
     module routing (Team B, P3).
-    Timeout: 300 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
-    DRAFT — to be approved in Sprint 0.
+    Timeouts: evaluate 300 ms, resolve 500 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
 
 servers:
   - url: http://localhost:8089   # fraud-service port when run locally
@@ -53,6 +62,8 @@ paths:
       description: |
         Timeout budget (switch): max 300 ms. Response time target: < 100 ms.
         On timeout or error the switch refuses with SUSPICION_FRAUDE.
+      x-sprint: 1
+      x-tickets: [CFL-99]
       x-timeout-ms: 300
       requestBody:
         required: true
@@ -82,6 +93,7 @@ paths:
       operationId: listRules
       summary: List the fraud rules.
       description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 1
       x-timeout-ms: 1000
       responses:
         '200':
@@ -95,6 +107,7 @@ paths:
       operationId: updateRule
       summary: Enable, disable or change the parameters of one rule.
       description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 1
       x-timeout-ms: 1000
       requestBody:
         required: true
@@ -114,6 +127,51 @@ paths:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '404':
           description: Unknown rule code
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 2. Resolve: token + cryptogram → real card number ──────────────────────
+  /api/tokens/resolve:
+    post:
+      operationId: resolveToken
+      summary: Token + cryptogram -> real card number. Single-use cryptogram.
+      description: |
+        Timeout budget (switch): max 500 ms. On timeout or error the switch
+        refuses the payment. Idempotent on transactionId.
+        Service-specific error codes: TOKEN_UNKNOWN, CRYPTOGRAM_REPLAYED,
+        TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID.
+      x-sprint: 2
+      x-tickets: [CFL-131]
+      x-timeout-ms: 500
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TokenResolveRequest' }
+      responses:
+        '200':
+          description: Resolved. Same response for a duplicate transactionId.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResolveResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown token (code TOKEN_UNKNOWN)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: Cryptogram already used with another transactionId (code CRYPTOGRAM_REPLAYED)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '422':
+          description: Token expired or revoked, or invalid cryptogram (TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID)
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
@@ -171,3 +229,26 @@ components:
           type: string
           enum: [DENY, ALLOW]
         enabled: { type: boolean }
+
+    TokenResolveRequest:
+      type: object
+      required: [transactionId, token, nonce, cryptogram]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        token: { type: string }
+        nonce:
+          type: string
+          minLength: 1
+          description: Single-use value. UNIQUE (token, nonce) in token_db.
+        cryptogram: { type: string, minLength: 1 }
+
+    TokenResolveResponse:
+      type: object
+      required: [transactionId, pan, issuerId]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        pan:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          description: Full PAN. Used by the switch only to route and build the issuer request. Never logged, never stored.
+        issuerId: { type: string, minLength: 1 }

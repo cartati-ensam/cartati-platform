@@ -1,0 +1,119 @@
+# =============================================================================
+#  CONTRACT: issuer-service PROVIDES TO card-service (Team C internal)
+#  issuer-service, module authorization (P5 Btissam) ◀──calls── card-service (P6 Soufiane)
+#  x-sprint on each operation = sprint where it is coded.
+# =============================================================================
+#  WHY: closing a prepaid card (CFL-123) must give back the money left on it.
+#  The money is in issuer_db, the card is in card_db: two databases, so the close
+#  is done in two steps, in this order:
+#    1. card-service calls closeAccount here: issuer-service, in ONE local
+#       transaction, locks the account, pays out the balance (to a current
+#       account, or in cash at the counter), sets the account CLOSED and writes
+#       the ledger entry.
+#    2. only after a 200, card-service sets the card CLOSED and publishes
+#       card.status.changed (status CLOSED).
+#  If step 1 fails, the card stays usable and the agent retries: nothing is lost.
+#  If step 2 fails after step 1, the account is closed: any payment is refused
+#  (CARTE_BLOQUEE), and the retry of step 1 is harmless (idempotent).
+#
+#  SECURITY: internal (/internal/** is not routed by the gateway); only card-service
+#  calls it, through Eureka (lb://issuer-service).
+#
+#  STATUS: Sprint 2 version (0.1.0, first version). PROPOSAL from P6 Soufiane, to
+#  approve by P5 Btissam. Approved state = tag contracts-sprint-2.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — issuer-service provides to card-service (close a prepaid account)
+  version: 0.1.0
+  description: |
+    Provider: issuer-service, module authorization (Team C, P5). Consumer: card-service (Team C, P6).
+    Internal: not exposed through the gateway.
+
+servers:
+  - url: http://localhost:8087   # issuer-service port when run locally
+
+paths:
+
+  /internal/v1/accounts/{accountId}/close:
+    post:
+      operationId: closeAccount
+      summary: Close a prepaid account and pay out its balance. Idempotent.
+      description: |
+        Sprint 2 (CFL-123). PREPAID accounts only (a CHECKING account → 422 ACCOUNT_NOT_PREPAID).
+        Refused while a hold exists (a payment not captured yet): 409 HOLD_PENDING;
+        card-service shows it to the agent, who retries later.
+        targetAccountId present → the balance is moved to that current account (same
+        owner). Absent → paid out in cash at the counter (ledger entry only).
+        Idempotent: closing a CLOSED account returns the first answer again.
+        Timeout for card-service: 2000 ms, then it answers 503 to the agent and does
+        NOT close the card.
+      x-timeout-ms: 2000
+      x-sprint: 2
+      x-tickets: [CFL-123]
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseAccountRequest' }
+      responses:
+        '200':
+          description: Account closed (now or before), with what was paid out
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloseAccountResponse' }
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown account (or unknown targetAccountId)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: HOLD_PENDING (a payment is not captured yet)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '422':
+          description: ACCOUNT_NOT_PREPAID, or targetAccountId not owned by the same holder
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+
+    CloseAccountRequest:
+      type: object
+      required: [cardId]
+      properties:
+        cardId:
+          type: string
+          format: uuid
+          description: The prepaid card being closed (for the ledger and the logs).
+        targetAccountId:
+          type: string
+          format: uuid
+          description: Current account that receives the balance. Absent → cash at the counter.
+
+    CloseAccountResponse:
+      type: object
+      required: [accountId, paidOutMinor, payout, closedAt]
+      properties:
+        accountId: { type: string, format: uuid }
+        paidOutMinor: { type: integer, format: int64, minimum: 0 }
+        payout:
+          type: string
+          enum: [TRANSFER, CASH]
+        targetAccountId: { type: string, format: uuid }
+        closedAt: { type: string, format: date-time }

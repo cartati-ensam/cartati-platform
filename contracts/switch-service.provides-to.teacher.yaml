@@ -1,0 +1,194 @@
+# =============================================================================
+#  CONTRACT: switch-service PROVIDES TO the teacher (fault mode + journal)
+#  Team B: switch-service, module routing (P3 Azar)
+#  ◀──calls── the admin page of CFL-101 and the integration scenarios (CFL-94, CFL-95),
+#  through the gateway, role ENSEIGNANT only (gateway RoleAccessRules, CFL-60).
+#  x-sprint on each operation = sprint where it is coded.
+# =============================================================================
+#  WHAT THE 4 FAULTS DO (on the switch → issuer call only)
+#    BANQUE_LENTE        the switch waits delayMs before calling the issuer.
+#                        Default 4000 ms > 3 s timeout → BANQUE_INDISPONIBLE + automatic reversal.
+#    BANQUE_INDISPONIBLE the switch does not call the issuer: REFUSEE + BANQUE_INDISPONIBLE.
+#    REPONSE_PERDUE      the switch calls the issuer (which may debit) but drops its answer:
+#                        handled as a timeout → reversal. Shows that no money is lost.
+#    MESSAGE_DUPLIQUE    the switch sends the same authorization twice to the issuer:
+#                        the issuer must debit once (CFL-89).
+#  Each fault is visible in the logs and in Zipkin (CFL-100): log "fault=<TYPE>" with
+#  the transactionId.
+#
+#  PATH: /api/admin/fault-mode/** is already routed by the gateway to switch-service
+#  and reserved to ENSEIGNANT (even ADMIN is refused). The journal lives under the
+#  same prefix so no gateway change is needed.
+#
+#  STATUS: Sprint 2 version (0.1.0, first version). Approved state = tag contracts-sprint-2.
+#  To approve by P3 Azar (provider) and the project manager (scenarios CFL-94, CFL-95).
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — switch-service provides to the teacher (fault mode)
+  version: 0.1.0
+  description: |
+    Provider: switch-service (Team B, P3). Consumers: the CFL-101 admin page and the
+    integration scenarios, through the gateway (role ENSEIGNANT).
+
+servers:
+  - url: http://localhost:8080   # through the gateway
+
+paths:
+
+  /api/admin/fault-mode:
+    get:
+      operationId: getFaultMode
+      summary: Current state of the 4 faults
+      description: Read-only. Used by the admin page and by the scenarios before they start.
+      x-sprint: 2
+      x-tickets: [CFL-100]
+      responses:
+        '200':
+          description: Every fault with its state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FaultModeState' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      operationId: resetFaultMode
+      summary: Turn every fault off
+      description: Called at the end of each scenario so the next one starts clean.
+      x-sprint: 2
+      x-tickets: [CFL-100]
+      responses:
+        '200':
+          description: Every fault off
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FaultModeState' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/fault-mode/{faultType}:
+    put:
+      operationId: setFault
+      summary: Turn one fault on or off
+      description: Takes effect on the next authorization. Several faults may be on at once.
+      x-sprint: 2
+      x-tickets: [CFL-100]
+      parameters:
+        - name: faultType
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/FaultType' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FaultSetting' }
+      responses:
+        '200':
+          description: New state of every fault
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FaultModeState' }
+        '400':
+          description: Invalid setting (e.g. delayMs out of range)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/admin/fault-mode/journal:
+    get:
+      operationId: listJournal
+      summary: The switch transaction journal, newest first
+      description: Read-only view of the journal (CFL-101). Masked PAN only.
+      x-sprint: 2
+      x-tickets: [CFL-101]
+      parameters:
+        - { name: transactionId, in: query, required: false, schema: { $ref: './common/common.yaml#/components/schemas/TransactionId' } }
+        - { name: status, in: query, required: false, schema: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: One page of journal lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JournalPage' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  responses:
+    Forbidden:
+      description: Not ENSEIGNANT (refused by the gateway)
+      content:
+        application/problem+json:
+          schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  schemas:
+
+    FaultType:
+      type: string
+      enum: [BANQUE_LENTE, BANQUE_INDISPONIBLE, REPONSE_PERDUE, MESSAGE_DUPLIQUE]
+
+    FaultSetting:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        delayMs:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          default: 4000
+          description: BANQUE_LENTE only.
+
+    FaultModeState:
+      type: object
+      required: [faults]
+      properties:
+        faults:
+          type: array
+          items:
+            type: object
+            required: [type, enabled]
+            properties:
+              type: { $ref: '#/components/schemas/FaultType' }
+              enabled: { type: boolean }
+              delayMs: { type: integer, minimum: 0 }
+        updatedAt: { type: string, format: date-time }
+
+    JournalLine:
+      type: object
+      required: [transactionId, status, amountMinor, currency, receivedAt]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+        merchantId: { type: string }
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        status: { $ref: './common/common.yaml#/components/schemas/TransactionStatus' }
+        refusalCode: { $ref: './common/common.yaml#/components/schemas/RefusalCode' }
+        fraudDecision: { type: string, enum: [ALLOW, DENY] }
+        issuerLatencyMs: { type: integer, minimum: 0, description: Absent when the issuer was not called or did not answer. }
+        reversalSent: { type: boolean }
+        fault:
+          allOf:
+            - $ref: '#/components/schemas/FaultType'
+          description: The fault applied to this transaction, if any.
+        receivedAt: { type: string, format: date-time }
+
+    JournalPage:
+      type: object
+      required: [content, page, size, totalElements, totalPages]
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/JournalLine' }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1 }
+        totalElements: { type: integer, format: int64, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
