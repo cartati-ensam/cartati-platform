@@ -41,9 +41,12 @@ Edit `.env`:
      $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
      ```
    Keep these two keys: if they change, the cards already issued can no longer be read or found.
-3. Generate the issuer-service key of the one-time codes the same way (issuer-service
-   refuses to start without it) and paste it into `OTP_HMAC_SECRET`. Changing it later only
-   invalidates the codes waiting to be typed (5 minutes at most).
+3. Generate the two issuer-service keys of the one-time codes the same way (issuer-service
+   refuses to start without them; run the command twice, one value per key):
+   - `OTP_HMAC_SECRET`: checks the code typed by the customer.
+   - `OTP_ENCRYPTION_KEY`: keeps the waiting code encrypted until the customer reads it in the app.
+     It must be exactly the output of the command (32 bytes in Base64).
+   Changing them later only affects the codes waiting to be typed (5 minutes at most).
 4. Generate the JWT signing key the same way and paste it into `JWT_SECRET` (shared by user-service
    and the gateway). user-service refuses to start without it, or with the old `change-me…` value.
    Changing it later only forces everyone to log in again.
@@ -135,6 +138,7 @@ then `docker compose --env-file .env up -d`. The same `.env` gives the same syst
 | `pull` → `manifest unknown` | That image was never built: the CI of its repo is red. Tell the team that owns it. |
 | `required variable CARD_PAN_KEY is missing a value` | Generate the two card keys in `.env` (step 2). |
 | `required variable OTP_HMAC_SECRET is missing a value` | Generate the OTP key in `.env` (step 3). |
+| `required variable OTP_ENCRYPTION_KEY is missing a value`, or issuer-service stops with `cartati.otp.encryption-key must be 32 random bytes in Base64` | Generate the OTP encryption key in `.env` (step 3), with the command as is. |
 | `required variable JWT_SECRET is missing a value`, or user-service stops with `JWT_SECRET …` | Generate the JWT key in `.env` (step 4). |
 | A service stays `unhealthy` or restarts in a loop | `docker compose --env-file .env logs <service>`. Most often: a database password that differs from `SERVICE_DB_PASSWORD` used at the FIRST start of PostgreSQL. Fix `.env`, then `down -v` and `up -d`. |
 | `port is already allocated` | Something else uses the port (often a service started from the IDE). Stop it. |
