@@ -3,7 +3,7 @@
 #  Team C: issuer-service, module authorization (P5 Btissam)
 #  ◀──calls── cardholder-app (Angular + Ionic, P6 Soufiane), through the gateway
 #  x-sprint on each operation = sprint where it is coded.
-#  Replaces ISS-01, ISS-02, ISS-03 and ISS-06 of cartati-team-c/MISSING-ENDPOINTS.md.
+#  Replaces ISS-01 to ISS-06 of cartati-team-c/MISSING-ENDPOINTS.md.
 # =============================================================================
 #  WHO OWNS AN ACCOUNT?
 #    issuer_db.accounts gets an owner column (new migration by P5): owner_user_id =
@@ -15,9 +15,9 @@
 #
 #  MONEY: integer cents. Business refusals are 422 with a service code
 #  (INSUFFICIENT_FUNDS, MAX_BALANCE_EXCEEDED, ACCOUNT_CLOSED): common.yaml allows a
-#  code specific to one service.
+#  code specific to one service. An invalid field (amountMinor < 1...) is 400 VALIDATION_ERROR.
 #
-#  STATUS: Sprint 2 version (0.1.0, first version). Approved state = tag contracts-sprint-2.
+#  STATUS: Sprint 2 version (0.2.0: 0.1.0 + depositCash and getCardUsage, CFL-156). Approved state = tag contracts-sprint-2.
 #  To approve by P5 Btissam (provider) and P6 Soufiane (consumer).
 # =============================================================================
 
@@ -25,10 +25,11 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to cardholder-app
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Provider: issuer-service, module authorization (Team C, P5). Consumer: cardholder-app (Team C, P6),
-    through the gateway (routes /api/issuer/accounts/**, /api/issuer/prepaid/**, /api/issuer/otp/**).
+    through the gateway (routes /api/issuer/accounts/**, /api/issuer/prepaid/**, /api/issuer/otp/**,
+    /api/issuer/cards/**).
 
 servers:
   - url: http://localhost:8080   # through the gateway
@@ -92,6 +93,53 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/issuer/accounts/{accountId}/deposits:
+    post:
+      operationId: depositCash
+      summary: Cash deposit at the counter (ISS-04). AGENT / ADMIN.
+      description: |
+        The gateway already reserves POST /api/issuer/accounts/** to AGENT and ADMIN.
+        In ONE local transaction, the account locked (a payment at the same time cannot
+        lose the credit): balance + amount, one deposit row (created_by = X-User-Id of
+        the agent) and one ledger entry DEPOSIT. The hold does not change.
+        Idempotency-Key: same key → same answer (the account as it is now), no second
+        credit; same key with another deposit (account, amount, currency or label) →
+        409 IDEMPOTENCY_CONFLICT.
+        No card.operation.recorded: a deposit is on an account, not on a card.
+      x-sprint: 2
+      x-tickets: [CFL-156]
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DepositRequest' }
+      responses:
+        '200':
+          description: Deposit done (or already done with this key), with the new balance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          description: |
+            ACCOUNT_CLOSED (the account is closed),
+            MAX_BALANCE_EXCEEDED (a prepaid balance would exceed maxBalanceMinor of its card)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
   /api/issuer/prepaid/{cardId}/topup:
     post:
       operationId: topUpPrepaid
@@ -144,6 +192,38 @@ paths:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
 
+  /api/issuer/cards/{cardId}/usage:
+    get:
+      operationId: getCardUsage
+      summary: Amount a card spent today and this month (ISS-05)
+      description: |
+        The figures the issuer compares with the daily and monthly limits: approved
+        payments, UTC days (today, and from the 1st of the month to today).
+        A known card that spent nothing gets 0 and 0.
+        Only the owner of the card's account (X-User-Id), else 403 FORBIDDEN.
+        A card the issuer does not know (no card.status.changed received) → 404.
+      x-sprint: 2
+      x-tickets: [CFL-156]
+      parameters:
+        - name: cardId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: What the card spent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CardUsageResponse' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /api/issuer/otp/pending:
     get:
       operationId: getPendingOtp
@@ -151,10 +231,11 @@ paths:
       description: |
         Simplified 3-D Secure: no SMS in this project, the app shows the code.
         Returns the newest pending, non-expired challenge of a card owned by X-User-Id.
-        The code is shown only to its owner and is NEVER logged. It is kept in clear
-        only until it is used or expires (short TTL), next to its HMAC.
+        The code is shown only to its owner and is NEVER logged. It is kept AES-256-GCM
+        encrypted (never in clear) only until it is used or expires (short TTL), next to
+        its HMAC. Both 200 and 204 carry Cache-Control: no-store.
       x-sprint: 1
-      x-tickets: [CFL-81]
+      x-tickets: [CFL-81, CFL-84]
       responses:
         '200':
           description: A challenge is pending
@@ -263,6 +344,28 @@ components:
         prepaidBalanceMinor: { type: integer, format: int64, minimum: 0 }
         sourceAvailableMinor: { type: integer, format: int64 }
         createdAt: { type: string, format: date-time }
+
+    DepositRequest:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+        currency:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/Currency'
+          description: The account's currency (MAD only for now).
+        label:
+          type: string
+          maxLength: 100
+          description: Shown in the client file, e.g. "Dépôt espèces". Optional.
+
+    CardUsageResponse:
+      type: object
+      required: [cardId, spentTodayMinor, spentThisMonthMinor]
+      properties:
+        cardId: { type: string, format: uuid }
+        spentTodayMinor: { type: integer, format: int64, minimum: 0 }
+        spentThisMonthMinor: { type: integer, format: int64, minimum: 0 }
 
     PendingOtpResponse:
       type: object
