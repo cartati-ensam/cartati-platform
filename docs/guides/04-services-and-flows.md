@@ -35,7 +35,7 @@ Endpoints marked *(workshop)* are not in the contracts yet: they are decided at 
 | Service | Port | DB | What it does |
 |---|---|---|---|
 | `discovery-service` | 8761 | none | Eureka registry. Each service registers by name, so others call `switch-service` instead of an IP |
-| `gateway-service` | 8080 | none | Single entry point for the frontends. Validates the JWT, refuses the wrong role on reserved paths (fault mode, merchant space), removes any incoming `X-User-Id` and sets it from the token, adds `X-Correlation-Id`, starts the trace |
+| `gateway-service` | 8080 | none | Single entry point for the frontends. Validates the JWT, refuses the wrong role on reserved paths (fault mode, merchant space), removes any incoming `X-User-Id` and `X-User-Roles` and sets them from the token, adds `X-Correlation-Id`, starts the trace |
 | `user-service` | 8081 | `users_db` | Users and roles (ADMIN, AGENT, CLIENT, MERCHANT, ENSEIGNANT). Login by phone. Issues the JWT (valid 30 min, see `services/README.md`) and blocks after 5 failed logins |
 
 ### cartati-team-a/backend: merchant + acquiring bank
@@ -90,7 +90,7 @@ sequenceDiagram
     U->>U: check blocked → check password → failed_attempts (5 = blocked)
     U-->>F: JWT (sub = userId, roles), valid 30 min
     F->>G: any request + Authorization: Bearer JWT
-    G->>G: validate JWT, remove incoming X-User-Id, set X-User-Id from the token
+    G->>G: validate JWT, remove incoming X-User-Id and X-User-Roles, set them from the token
 ```
 
 ### 2. Card payment, accepted, with OTP (the Sprint 1 milestone)
