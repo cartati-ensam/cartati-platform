@@ -23,14 +23,16 @@ import com.bankati.gateway.security.RoleAccessRules;
 import reactor.core.publisher.Mono;
 
 /**
- * Vérifie le JWT et le rôle de chaque requête, puis écrit l'identité de l'utilisateur dans X-User-Id.
+ * Vérifie le JWT et le rôle de chaque requête, puis écrit l'identité de l'utilisateur dans X-User-Id
+ * et ses rôles dans X-User-Roles.
  *
  * Pour chaque requête :
- * 1. tout X-User-Id envoyé par le client est supprimé (il pourrait mentir) ;
+ * 1. tout X-User-Id et tout X-User-Roles envoyés par le client sont supprimés (il pourrait mentir) ;
  * 2. sauf pour la connexion, un JWT valide est obligatoire, sinon la réponse est 401 ;
  * 3. si le chemin est réservé à certains rôles (RoleAccessRules), le claim "roles" doit en contenir un,
  *    sinon la réponse est 403 ;
- * 4. X-User-Id est recalculé à partir du claim "sub" du token, que seul user-service a pu signer.
+ * 4. X-User-Id est recalculé à partir du claim "sub" du token, et X-User-Roles à partir du claim "roles",
+ *    séparés par des virgules (ex. "AGENT,ADMIN"). Seul user-service a pu signer ce token.
  *
  * Sans token, tout est refusé par défaut : seule la connexion est une exception, écrite en toutes lettres.
  */
@@ -38,6 +40,7 @@ import reactor.core.publisher.Mono;
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     public static final String USER_ID_HEADER = "X-User-Id";
+    public static final String USER_ROLES_HEADER = "X-User-Roles";
 
     private static final String BEARER_PREFIX = "Bearer ";
     private static final String LOGIN_PATH = "/api/auth/login";
@@ -55,7 +58,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         ServerHttpRequest request = exchange.getRequest();
 
         if (isLogin(request)) {
-            return chain.filter(forward(exchange, null));
+            return chain.filter(forward(exchange, null, List.of()));
         }
 
         String authorization = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
@@ -70,11 +73,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                     if (userId == null || userId.isBlank()) {
                         return unauthorized(exchange);
                     }
+                    List<String> roles = rolesOf(jwt);
                     if (!accessRules.isAllowed(request.getMethod(), request.getPath().pathWithinApplication(),
-                            rolesOf(jwt))) {
+                            roles)) {
                         return forbidden(exchange);
                     }
-                    return chain.filter(forward(exchange, userId));
+                    return chain.filter(forward(exchange, userId, roles));
                 })
                 // Même réponse pour toutes les causes : on ne dit pas pourquoi le token est refusé
                 .onErrorResume(JwtException.class, e -> unauthorized(exchange));
@@ -91,13 +95,20 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         return roles == null ? List.of() : roles;
     }
 
-    /** Retire le X-User-Id du client, puis met celui du token (aucun pour la connexion). */
-    private static ServerWebExchange forward(ServerWebExchange exchange, String userId) {
+    /**
+     * Retire l'identité et les rôles envoyés par le client, puis met ceux du token (aucun pour la connexion).
+     * Sans rôle, X-User-Roles est absent : le service ne doit alors donner aucun droit particulier.
+     */
+    private static ServerWebExchange forward(ServerWebExchange exchange, String userId, List<String> roles) {
         ServerHttpRequest request = exchange.getRequest().mutate()
                 .headers(headers -> {
                     headers.remove(USER_ID_HEADER);
+                    headers.remove(USER_ROLES_HEADER);
                     if (userId != null) {
                         headers.set(USER_ID_HEADER, userId);
+                    }
+                    if (!roles.isEmpty()) {
+                        headers.set(USER_ROLES_HEADER, String.join(",", roles));
                     }
                 })
                 .build();

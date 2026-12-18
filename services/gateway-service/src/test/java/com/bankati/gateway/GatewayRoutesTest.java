@@ -59,6 +59,8 @@ class GatewayRoutesTest {
             SERVICES.put(name, HttpServer.create().host("localhost").port(0)
                     .handle((request, response) -> response
                             .header("Received-User-Id", String.valueOf(request.requestHeaders().get("X-User-Id")))
+                            .header("Received-User-Roles",
+                                    String.join("|", request.requestHeaders().getAll("X-User-Roles")))
                             .sendString(Mono.just(name)))
                     .bindNow());
         }
@@ -109,6 +111,23 @@ class GatewayRoutesTest {
         call(method, path, role)
                 .expectStatus().isOk()
                 .expectHeader().valueEquals("Received-User-Id", USER_ID)
+                .expectHeader().valueEquals("Received-User-Roles", role)
+                .expectBody(String.class).isEqualTo(service);
+    }
+
+    /** CFL-155 : un client qui se déclare ADMIN arrive au service avec le rôle de son token. */
+    @ParameterizedTest
+    @CsvSource({
+            "/api/cards/5,          card-service",
+            "/api/issuer/accounts,  issuer-service"
+    })
+    void a_fake_role_never_reaches_the_service(String path, String service) {
+        client.get().uri(path)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("CLIENT"))
+                .header("X-User-Roles", "ADMIN")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().valueEquals("Received-User-Roles", "CLIENT")
                 .expectBody(String.class).isEqualTo(service);
     }
 
@@ -162,9 +181,10 @@ class GatewayRoutesTest {
                 .expectHeader().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN);
     }
 
-    @Test
-    void the_client_cannot_ask_to_send_x_user_id() {
-        preflight(FRONTEND, "GET", "x-user-id").expectStatus().isForbidden();
+    @ParameterizedTest
+    @ValueSource(strings = {"x-user-id", "x-user-roles"})
+    void the_client_cannot_ask_to_send_an_identity_header(String header) {
+        preflight(FRONTEND, "GET", header).expectStatus().isForbidden();
     }
 
     @Test

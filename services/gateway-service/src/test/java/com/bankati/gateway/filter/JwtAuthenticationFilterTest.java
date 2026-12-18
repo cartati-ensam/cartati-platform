@@ -219,7 +219,63 @@ class JwtAuthenticationFilterTest {
         assertRefused(exchange);
     }
 
+    // ---- CFL-155 : X-User-Roles vient du token, jamais du client ----
+
+    @Test
+    void the_roles_of_the_token_are_sent_to_the_service() {
+        assertThat(forwardedRoles(List.of("CLIENT"))).containsExactly("CLIENT");
+        assertThat(forwardedRoles(List.of("AGENT", "ADMIN"))).containsExactly("AGENT,ADMIN");
+    }
+
+    @Test
+    void fake_roles_sent_with_a_valid_token_are_overwritten() {
+        // Une seule valeur, celle du token, même si le client répète le header ou change sa casse
+        assertThat(forwardedRoles(List.of("CLIENT"), "ADMIN")).containsExactly("CLIENT");
+        assertThat(forwardedRoles(List.of("CLIENT"), "AGENT", "ADMIN")).containsExactly("CLIENT");
+    }
+
+    @Test
+    void fake_roles_are_removed_when_the_token_has_no_role() {
+        assertThat(forwardedRoles(null, "ADMIN")).isNull();
+        assertThat(forwardedRoles(List.of(), "ADMIN")).isNull();
+    }
+
+    @Test
+    void login_goes_through_without_the_fake_roles() {
+        filter.filter(withFakeRoles(HttpMethod.POST, "/api/auth/login", null, "ADMIN"), chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().containsKey("X-User-Roles")).isFalse();
+    }
+
+    @Test
+    void fake_roles_do_not_open_a_reserved_path() {
+        ServerWebExchange exchange = withFakeRoles(HttpMethod.POST, "/api/cards", List.of("CLIENT"), "ADMIN");
+
+        filter.filter(exchange, chain).block();
+
+        assertForbidden(exchange);
+    }
+
     // ---- Outils ----
+
+    /** Valeurs de X-User-Roles reçues par le service, ou null si le header est absent. */
+    private List<String> forwardedRoles(List<String> tokenRoles, String... fakeRoles) {
+        forwarded.set(null);
+        filter.filter(withFakeRoles(HttpMethod.GET, "/api/cards/5", tokenRoles, fakeRoles), chain).block();
+        assertThat(forwarded.get()).isNotNull();
+        return forwarded.get().getRequest().getHeaders().get("X-User-Roles");
+    }
+
+    /** Requête d'un client qui ajoute lui-même le header, en minuscules comme le fait HTTP/2. */
+    private static ServerWebExchange withFakeRoles(HttpMethod method, String path, List<String> tokenRoles,
+            String... fakeRoles) {
+        return MockServerWebExchange.from(MockServerHttpRequest.method(method, URI.create(path))
+                .header(HttpHeaders.AUTHORIZATION,
+                        "Bearer " + token(SECRET, ISSUER, Duration.ofMinutes(30), tokenRoles))
+                .header("x-user-roles", fakeRoles)
+                .build());
+    }
 
     private ServerWebExchange runAs(List<String> roles, String method, String path) {
         ServerWebExchange exchange = exchange(HttpMethod.valueOf(method), path,

@@ -46,13 +46,17 @@ de `userId`, `role` et `passwordChangeRequired`.
 
 `JwtAuthenticationFilter` s'applique à toutes les requêtes routées :
 
-1. Tout `X-User-Id` envoyé par le client est supprimé.
+1. Tout `X-User-Id` et tout `X-User-Roles` envoyés par le client sont supprimés.
 2. Seul `POST /api/auth/login` (chemin exact) passe sans token. Tout le reste exige `Authorization: Bearer <JWT>`,
    sinon la réponse est **401** `UNAUTHENTICATED`. La cause (expiré, mauvaise signature…) n'est pas détaillée.
 3. Le token est vérifié : signature **HS256 imposée par la Gateway** (un token `alg: none` ou HS512 est refusé),
    expiration et `iss = user-service`.
 4. `X-User-Id` est écrit à partir du claim `sub`. Les services derrière la Gateway lisent donc un identifiant
    qui vient du token, jamais du client.
+5. `X-User-Roles` (CFL-155) est écrit à partir du claim `roles`, séparés par des virgules : `CLIENT` ou
+   `AGENT,ADMIN`. Il permet à un service de laisser un AGENT ou un ADMIN ouvrir la carte ou le compte d'un autre
+   client. Découper sur la virgule et comparer chaque rôle en entier. Si le token n'a aucun rôle, le header est
+   absent : ne donner alors aucun droit particulier.
 
 La Gateway utilise la même variable `JWT_SECRET` que user-service et refuse aussi de démarrer sans elle.
 Tests : `JwtAuthenticationFilterTest` (comportement du filtre), `JwtDecoderTest` (token), `JwtPropertiesTest` (clé).
@@ -102,7 +106,7 @@ pas l'API : Postman ou curl l'ignorent, c'est le JWT qui protège.
 - `password_change_required` n'est pas encore appliqué par la Gateway : un token à mot de passe provisoire passe partout.
 - `user-service` n'est plus publié par `deploy/docker-compose.yml` (CFL-60). Les autres services le sont encore sur
   `127.0.0.1`, pour Swagger : sur la machine d'intégration elle-même, un appel direct contourne la Gateway.
-- Les services font confiance à `X-User-Id`, mais card-service ne vérifie pas encore que la carte appartient à
+- Les services font confiance à `X-User-Id` et à `X-User-Roles`, mais card-service ne vérifie pas encore que la carte appartient à
   l'appelant pour le blocage, l'opposition et les plafonds.
 
 Build and test from the repo root (no local Maven needed):
