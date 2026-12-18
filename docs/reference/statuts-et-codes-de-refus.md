@@ -77,7 +77,7 @@ Présents **uniquement** quand `status = REFUSEE`. Les frontends affichent le li
 | `PLAFOND_DEPASSE` | Plafond de paiement dépassé | Plafond journalier/mensuel ou montant max de la carte virtuelle | issuer-service (C) | Oui, plus tard ou montant inférieur |
 | `OTP_INVALIDE` | Code de confirmation invalide ou expiré | OTP faux ou expiré | issuer-service (C) | Oui, en relançant un nouveau paiement |
 | `SUSPICION_FRAUDE` | Paiement refusé pour raison de sécurité | fraud-service a répondu `DENY` (fréquence, montant, pays). Le motif exact n'est **pas** montré au client | switch-service (B) | Non |
-| `BANQUE_INDISPONIBLE` | Banque momentanément indisponible, réessayez | L'émetteur n'a pas répondu dans les 3 s (timeout → reversal) ou est hors service | switch-service (B) | Oui |
+| `BANQUE_INDISPONIBLE` | Banque momentanément indisponible, réessayez | L'émetteur n'a pas répondu dans les 3 s (timeout → reversal) ou est hors service, ou fraud-service (contrôle fraude ou jeton) n'a pas répondu | switch-service (B) | Oui |
 
 Correspondance détaillée card-service → code de refus : voir l'en-tête de `contracts/card-service.provides-to.issuer-service.yaml`.
 

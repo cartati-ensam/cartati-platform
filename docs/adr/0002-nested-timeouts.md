@@ -36,8 +36,10 @@ end to end (see `issuer-service.provides-to.switch-service.yaml`): the calls are
 Classic card: 300 + 2000 + 200 = 2500 ms. Wallet: 300 + 500 + 2000 + 200 = 3000 ms, the whole
 3 s budget, with no retry inside the same authorization.
 
-On timeout, 5xx or network error the switch refuses the payment (`SUSPICION_FRAUDE`): never
-accepted by default, never a debit, no reversal (the issuer was not called).
+On timeout, 5xx or network error the switch refuses the payment (`BANQUE_INDISPONIBLE`): never
+accepted by default, never a debit, no reversal (the issuer was not called). It is a technical
+failure, not a suspicion: `SUSPICION_FRAUDE` is only for a `DENY` answer or a refused token
+(changed after CFL-25, Sprint 2).
 
 Why 300 ms for fraud and not 500 ms: with 500 ms a wallet payment would need 3200 ms, above the
 3 s budget. fraud-service targets < 100 ms, so 300 ms is a safety limit.

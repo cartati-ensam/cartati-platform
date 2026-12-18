@@ -27,7 +27,7 @@
     "amountMinor": { "type": "integer", "minimum": 1, "description": "Cents, always positive. The direction comes from type." },
     "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
     "merchantId": { "type": "string", "description": "From the authorization request. Absent for a TOPUP." },
-    "balanceAfterMinor": { "type": "integer", "description": "Account balance after the operation, in cents (shown in the app)." }
+    "balanceAfterMinor": { "type": "integer", "description": "AVAILABLE amount of the account after the operation (balance - hold), in cents, read under the same account lock. Shown in the app as the balance after the operation. Sent for every status, refusals included." }
   },
   "$defs": {
     "uuid": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },

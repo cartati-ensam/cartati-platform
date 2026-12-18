@@ -121,7 +121,7 @@ components:
         - PLAFOND_DEPASSE        # daily or monthly limit reached (issuer)
         - OTP_INVALIDE           # wrong or expired one-time code (issuer)
         - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
-        - BANQUE_INDISPONIBLE    # card-service failure at issuer, or issuer timeout at switch
+        - BANQUE_INDISPONIBLE    # card-service failure at issuer, issuer timeout at switch, or fraud/token check unavailable at switch
         - CARTE_INCONNUE         # no card with this number (issuer, from card-service)
         - CVV_INVALIDE           # the CVV does not match the card (issuer, from card-service)
 
