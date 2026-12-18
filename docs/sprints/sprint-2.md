@@ -26,8 +26,9 @@ Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/READM
 | | CFL-100 | exposes `GET/DELETE /api/admin/fault-mode`, `PUT /api/admin/fault-mode/{faultType}` | switch-service.provides-to.teacher · `getFaultMode`, `resetFaultMode`, `setFault` |
 | | CFL-101 | exposes `GET /api/admin/fault-mode/journal` + the admin page | switch-service.provides-to.teacher · `listJournal` |
 | | CFL-125 | no endpoint: BIN ranges per product in `bin_routes` | — |
-| **P4 Safia** (fraud · detection, token) | CFL-99 | exposes `POST /api/fraud/evaluate` (new rule = new `reason` value only) | fraud-service.provides-to.switch-service · `evaluateFraud` |
+| **P4 Safia** (fraud · detection, token) | CFL-99 | exposes `POST /api/fraud/evaluate` (new rule = new `reason` value only) | fraud-service.provides-to.switch-service · `evaluate` |
 | | CFL-131 | exposes `POST /api/tokens/resolve` (bonus) | fraud-service.provides-to.switch-service · `resolveToken` |
+| | CFL-131 | exposes `POST /api/tokens` and `POST /api/tokens/{token}/revoke` (bonus) | fraud-service.provides-to.card-service · `createToken`, `revokeToken` |
 | | CFL-103 | no endpoint: fault sheets of Team B | — |
 | **P5 Btissam** (issuer · authorization) | CFL-89 | exposes `POST /api/issuer/authorizations` idempotent, < 2 s | issuer-service.provides-to.switch-service · `authorize` |
 | | CFL-88 | exposes `POST /api/issuer/authorizations/{transactionId}/reversal` idempotent | issuer-service.provides-to.switch-service · `reverse` |
@@ -54,7 +55,7 @@ Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/READM
 | --- | --- |
 | `capture` on the switch (new) | P1 Hanane, P3 Azar (P4 Safia reads it in Sprint 3) |
 | fault mode + journal (new file) | P3 Azar, PM |
-| fraud and token (new file; `panHash` must be an HMAC, not a plain SHA-256) | P3 Azar, P4 Safia |
+| fraud and token: content already approved in CFL-25, only renamed. The switch code still sends a plain SHA-256 as `panHash`; the contract requires an HMAC (`PAN_HASH_KEY`) | P3 Azar, P4 Safia |
 | merchant transactions, statement, dashboard, capture | P1 Hanane, P2 Mohamed |
 | accounts, top-up, pending OTP (new file; adds an owner column to `accounts`) | P5 Btissam, P6 Soufiane |
 | close a prepaid account (new file) | P5 Btissam, P6 Soufiane |

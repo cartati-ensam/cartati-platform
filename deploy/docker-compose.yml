@@ -138,6 +138,7 @@ services:
       DB_USERNAME: issuer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env}   # HMAC key of the one-time codes (CFL-81)
+      OTP_ENCRYPTION_KEY: ${OTP_ENCRYPTION_KEY:?set OTP_ENCRYPTION_KEY in .env}   # AES key, code shown in the app (CFL-84)
     depends_on: *needs-db-and-rabbit
 
   card-service:   # P6 Soufiane. Kept apart on purpose: it isolates the card numbers

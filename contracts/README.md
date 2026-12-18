@@ -11,6 +11,7 @@ File name: `<provider>.provides-to.<consumer>.yaml`. The provider implements it,
 | `switch-service.provides-to.acquirer-service.yaml` | switch-service, module `routing` (B, P3 Azar) | acquirer-service, modules `payment` (P1 Hanane) and `merchant` (P2 Mohamed) |
 | `switch-service.provides-to.teacher.yaml` | switch-service, module `routing` (B, P3 Azar) | the fault-mode admin page and the scenarios, role ENSEIGNANT |
 | `fraud-service.provides-to.switch-service.yaml` | fraud-service, modules `detection` and `token` (B, P4 Safia) | switch-service, module `routing` (B, P3 Azar) |
+| `fraud-service.provides-to.card-service.yaml` | fraud-service, module `token` (B, P4 Safia) | card-service (C, P6 Soufiane): wallet tokens |
 | `issuer-service.provides-to.switch-service.yaml` | issuer-service, module `authorization` (C, P5 Btissam) | switch-service, module `routing` (B, P3 Azar) |
 | `issuer-service.provides-to.cardholder-app.yaml` | issuer-service, module `authorization` (C, P5 Btissam) | cardholder-app (C, P6 Soufiane) |
 | `issuer-service.provides-to.card-service.yaml` | issuer-service, module `authorization` (C, P5 Btissam) | card-service (C, P6 Soufiane) |
@@ -25,7 +26,7 @@ Only endpoints that another service or app calls go here. An app calling its own
 Service names follow ADR-0004 (8 services, some with two modules). A contract names the **service**
 that is called (its Eureka name and port) and, in brackets, the **module** that owns the code.
 
-Former names (before Sprint 2): `acquirer-switch.yaml`, `switch-issuer.yaml`, `issuer-card.yaml`, `merchant-service.yaml`.
+Former names (before Sprint 2): `acquirer-switch.yaml`, `switch-issuer.yaml`, `issuer-card.yaml`, `merchant-service.yaml`, `switch-fraud.yaml`, `switch-token.yaml`.
 
 ## One sprint = one git tag
 

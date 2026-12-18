@@ -2,58 +2,69 @@
 #  CONTRACT: fraud-service PROVIDES TO switch-service
 #  Team B: fraud-service, modules detection and token (P4 Safia)
 #  ◀──calls── switch-service, module routing (P3 Azar)
+#  Former names: switch-fraud.yaml (detection) + the resolve part of switch-token.yaml.
+#  Token creation and revocation: fraud-service.provides-to.card-service.yaml.
 #  x-sprint on each operation = sprint where it is coded.
 # =============================================================================
-#  WHERE IT SITS IN THE PAYMENT
-#    acquirer ──▶ switch ──1. evaluate (300 ms)──▶ fraud-service (detection)
-#                        ──2. resolve  (500 ms)──▶ fraud-service (token), wallet only
-#                        ──3. authorize        ──▶ issuer-service
-#    Budgets: issuer-service.provides-to.switch-service.yaml (x-downstream-dependencies).
+#  WHAT IS THIS FILE?
+#    The API of fraud-service, module detection (P4, port 8089), called by the
+#    switch (P3) for every authorization, BEFORE the switch calls the issuer.
 #
-#  FAILURES
-#    - evaluate does not answer in 300 ms or answers 5xx → the switch goes on
-#      WITHOUT the fraud opinion (fail-open) and logs it; the issuer still decides.
-#      Decided by P3 Azar + P4 Safia; write it in the fault sheets (CFL-103).
-#    - resolve fails → the payment is refused BANQUE_INDISPONIBLE: no PAN, no payment.
-#    - No retry inside one authorization (3 s budget).
+#  TIMEOUTS (ADR-0002, addendum CFL-25; same budgets as issuer-service.provides-to.switch-service.yaml)
+#    switch -> fraud /evaluate : 300 ms.
+#    fraud-service itself must answer in < 100 ms (indexed queries only,
+#    no outgoing call), so 300 ms is a safety limit, not a normal duration.
+#    The 3 s of the switch are end to end and the calls are sequential:
+#      classic card: fraud 300 + issuer 2000 + switch overhead 200 = 2500 ms
+#      wallet      : fraud 300 + token 500 + issuer 2000 + overhead 200 = 3000 ms
+#    On timeout, 5xx or network error the switch REFUSES the payment with
+#    refusalCode SUSPICION_FRAUDE. Never accepted by default, never a debit,
+#    no reversal needed (the issuer was not called).
 #
-#  SECURITY
-#    - Internal: not routed by gateway-service (only POST /api/tokens is, for the app).
-#    - Never the PAN in evaluate: panHash only. resolve is the only call that
-#      returns a PAN, and only to the switch.
+#  RULES
+#    - Idempotent on transactionId: same transactionId + same data = same
+#      decision (fraud_events.transaction_id is UNIQUE). Same transactionId
+#      with different data = 409.
+#    - The full PAN never reaches fraud-service: only panHash.
+#      panHash = HMAC-SHA256(secret key, PAN), lowercase hex, 64 characters.
+#      The key comes from an environment variable of the switch (PAN_HASH_KEY),
+#      never from the code. Same PAN = same hash. fraud-service never needs the key.
+#    - Never log panHash together with other card data.
 #
-#  STATUS: Sprint 2 version (0.1.0, first version of this file). Approved state =
-#  tag contracts-sprint-2. Only Team B must approve it (P3 + P4).
+#  TOKEN RESOLVE (wallet, BONUS): see the resolve operation below. The real PAN is
+#  sent only in its response; a cryptogram is single use; idempotent on transactionId.
+#  On timeout or error the switch refuses with SUSPICION_FRAUDE.
+#
+#  STATUS: approved in CFL-25 (PR #27). Sprint 2 version 0.2.0 = same content,
+#  new file name + x-sprint. Approved state = tag contracts-sprint-2.
 # =============================================================================
 
 openapi: 3.0.3
 
 info:
   title: CARTATI — fraud-service provides to switch-service
-  version: 0.1.0
+  version: 0.2.0
   description: |
-    Provider: fraud-service (Team B, P4). Consumer: switch-service, module routing (Team B, P3).
-    Internal: not exposed through the gateway.
+    Provider: fraud-service, modules detection and token (Team B, P4). Consumer: switch-service,
+    module routing (Team B, P3).
+    Timeouts: evaluate 300 ms, resolve 500 ms. On timeout the switch refuses with SUSPICION_FRAUDE.
 
 servers:
   - url: http://localhost:8089   # fraud-service port when run locally
 
 paths:
 
+  # ── 1. Evaluate: is this transaction suspicious? ───────────────────────────
   /api/fraud/evaluate:
     post:
-      operationId: evaluateFraud
-      summary: Fraud opinion on one authorization. Idempotent on transactionId.
+      operationId: evaluate
+      summary: Evaluate a transaction. Idempotent on transactionId.
       description: |
-        Already coded in Sprint 1; this file writes down what exists.
-        Same transactionId and same data → same decision (stored in fraud_events).
-        Same transactionId with different data → 409 IDEMPOTENCY_CONFLICT.
-        DENY → the switch answers REFUSEE + SUSPICION_FRAUDE without calling the issuer.
-        Sprint 2 (CFL-99): at least one advanced rule (combined score or per-card
-        history). It only adds Reason values; the request does not change.
-      x-timeout-ms: 300
+        Timeout budget (switch): max 300 ms. Response time target: < 100 ms.
+        On timeout or error the switch refuses with SUSPICION_FRAUDE.
       x-sprint: 1
       x-tickets: [CFL-99]
+      x-timeout-ms: 300
       requestBody:
         required: true
         content:
@@ -61,7 +72,7 @@ paths:
             schema: { $ref: '#/components/schemas/FraudEvaluationRequest' }
       responses:
         '200':
-          description: The decision (ALLOW or DENY) and its reason
+          description: Decision (ALLOW or DENY). Same response for a duplicate transactionId.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FraudEvaluationResponse' }
@@ -71,26 +82,68 @@ paths:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '409':
-          description: Known transactionId with different data (IDEMPOTENCY_CONFLICT)
+          description: Idempotency conflict — transactionId already evaluated with different data
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
 
+  # ── 2. Rules: read and change the fraud rules ──────────────────────────────
+  /api/fraud/rules:
+    get:
+      operationId: listRules
+      summary: List the fraud rules.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 1
+      x-timeout-ms: 1000
+      responses:
+        '200':
+          description: All rules
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FraudRule' }
+    put:
+      operationId: updateRule
+      summary: Enable, disable or change the parameters of one rule.
+      description: Not on the payment path. Timeout budget 1000 ms.
+      x-sprint: 1
+      x-timeout-ms: 1000
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FraudRule' }
+      responses:
+        '200':
+          description: Rule updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FraudRule' }
+        '400':
+          description: Invalid rule
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown rule code
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+  # ── 2. Resolve: token + cryptogram → real card number ──────────────────────
   /api/tokens/resolve:
     post:
       operationId: resolveToken
-      summary: Turn a wallet token into the real card number (bonus). Single use.
+      summary: Token + cryptogram -> real card number. Single-use cryptogram.
       description: |
-        Sprint 2 (CFL-131, bonus). Called by the switch for a WALLET_QR payment,
-        before the issuer. The token was created for the app by POST /api/tokens
-        (TOK-01). The first resolve marks the token used, tied to this transactionId.
-        Same token + same transactionId again (retry) → same answer.
-        Same token + another transactionId → ALREADY_USED.
-        The acquirer-side change (WALLET_QR request without a PAN) comes with the
-        wallet payment in Sprint 3.
-      x-timeout-ms: 500
+        Timeout budget (switch): max 500 ms. On timeout or error the switch
+        refuses the payment. Idempotent on transactionId.
+        Service-specific error codes: TOKEN_UNKNOWN, CRYPTOGRAM_REPLAYED,
+        TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID.
       x-sprint: 2
       x-tickets: [CFL-131]
+      x-timeout-ms: 500
       requestBody:
         required: true
         content:
@@ -98,12 +151,27 @@ paths:
             schema: { $ref: '#/components/schemas/TokenResolveRequest' }
       responses:
         '200':
-          description: Result; pan and expiry only when result is OK
+          description: Resolved. Same response for a duplicate transactionId.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TokenResolveResponse' }
         '400':
-          description: Invalid request. Never echoes the token or cryptogram.
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: Unknown token (code TOKEN_UNKNOWN)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '409':
+          description: Cryptogram already used with another transactionId (code CRYPTOGRAM_REPLAYED)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '422':
+          description: Token expired or revoked, or invalid cryptogram (TOKEN_EXPIRED, TOKEN_REVOKED, CRYPTOGRAM_INVALID)
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
@@ -111,6 +179,7 @@ paths:
 components:
   schemas:
 
+    # What the switch SENDS (the switch computes panHash, fraud never sees the PAN)
     FraudEvaluationRequest:
       type: object
       required: [transactionId, panHash, amountMinor, currency, country]
@@ -119,18 +188,15 @@ components:
         panHash:
           type: string
           pattern: '^[0-9a-f]{64}$'
-          description: |
-            HMAC-SHA256(secret key of switch-service, PAN), lower-case hex.
-            Lets fraud-service count payments per card without ever seeing the PAN.
-            A plain SHA-256 is NOT allowed: a PAN has few enough possibilities to be
-            found back from its hash (conventions: pan_hash is an HMAC).
+          description: HMAC-SHA256 of the PAN with a secret key (never a plain hash).
         amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
         currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
         country:
           type: string
           pattern: '^[A-Z]{2}$'
-          description: merchantCountry of the authorization request.
+          description: Country of the merchant (merchantCountry of the authorization), ISO 3166-1 alpha-2.
 
+    # What fraud-service ANSWERS
     FraudEvaluationResponse:
       type: object
       required: [transactionId, decision, reason]
@@ -142,38 +208,47 @@ components:
         reason:
           type: string
           enum: [NO_RULE_MATCH, FREQUENCY_EXCEEDED, AMOUNT_UNUSUAL, COUNTRY_MISMATCH]
-          description: New values may be added by CFL-99 (minor bump); the switch must accept unknown values.
+          description: |
+            NO_RULE_MATCH when ALLOW, otherwise the rule that fired.
+            When DENY, the switch answers the acquirer with refusalCode
+            SUSPICION_FRAUDE; the detail stays in the switch journal.
+
+    FraudRule:
+      type: object
+      required: [code, ruleType, enabled]
+      properties:
+        code: { type: string, minLength: 1 }
+        ruleType:
+          type: string
+          enum: [FREQUENCY, AMOUNT, COUNTRY]
+        params:
+          type: object
+          additionalProperties: true
+          description: 'Rule parameters, e.g. {"maxCount":5,"windowMinutes":10} for FREQUENCY.'
+        action:
+          type: string
+          enum: [DENY, ALLOW]
+        enabled: { type: boolean }
 
     TokenResolveRequest:
       type: object
-      required: [transactionId, token, cryptogram]
+      required: [transactionId, token, nonce, cryptogram]
       properties:
         transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
-        token:
+        token: { type: string }
+        nonce:
           type: string
-          pattern: '^tok_[A-Za-z0-9]{16,64}$'
-          writeOnly: true
-        cryptogram:
-          type: string
-          pattern: '^cry_[A-Za-z0-9]{16,64}$'
-          writeOnly: true
+          minLength: 1
+          description: Single-use value. UNIQUE (token, nonce) in token_db.
+        cryptogram: { type: string, minLength: 1 }
 
     TokenResolveResponse:
       type: object
-      required: [transactionId, result]
+      required: [transactionId, pan, issuerId]
       properties:
         transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
-        result:
-          type: string
-          enum: [OK, UNKNOWN_TOKEN, EXPIRED, ALREADY_USED, CRYPTOGRAM_INVALID]
-          description: Anything but OK → the switch answers REFUSEE + CARTE_INCONNUE.
         pan:
           type: string
           pattern: '^[0-9]{13,19}$'
-          readOnly: true
-          description: Only when OK. Forwarded to the issuer, never logged, never stored by the switch.
-        expiry:
-          type: string
-          pattern: '^(0[1-9]|1[0-2])/[0-9]{2}$'
-          description: Only when OK.
-        maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
+          description: Full PAN. Used by the switch only to route and build the issuer request. Never logged, never stored.
+        issuerId: { type: string, minLength: 1 }
