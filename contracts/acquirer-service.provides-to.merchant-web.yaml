@@ -8,7 +8,8 @@
 #    - CFL-105: transaction list + detail, fed by transaction.status.changed (MER-02, MER-03)
 #    - CFL-111: daily statement + dashboard (MER-05, MER-06)
 #    - CFL-113: capture of an authorized payment (payment module)
-#  Every merchant endpoint checks that merchantId belongs to X-User-Id (403 FORBIDDEN).
+#  Merchant-scoped transaction endpoints check that merchantId belongs to X-User-Id
+#  (403 FORBIDDEN). GET /api/merchants/me resolves that header to the merchant (404 if none).
 #  Only the masked PAN is ever returned.
 #
 #  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
@@ -74,6 +75,32 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/MerchantResponse'
+
+  /api/merchants/me:
+    get:
+      tags: [Merchants]
+      summary: The merchant of the connected user (MER-01)
+      description: |
+        Resolves X-User-Id (rewritten by the gateway from the JWT, never trusted from the client)
+        to merchants.ownerUserId. Returns 404 when no merchant is linked to this user.
+      operationId: getCurrentMerchant
+      x-sprint: 2
+      x-tickets: [CFL-105]
+      parameters:
+        - name: X-User-Id
+          in: header
+          required: true
+          description: Set by gateway-service from the JWT subject.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Merchant found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/merchants/{merchantId}:
     parameters:
@@ -587,15 +614,19 @@ components:
           description: Only when status is REFUSEE.
         amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
         currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
+        cardholderName:
+          type: string
+          nullable: true
+          description: Not carried by transaction.status.changed; always null for now.
 
     MerchantTransactionPage:
       type: object
-      required: [content, page, size, totalElements, totalPages]
+      required: [content, number, size, totalElements, totalPages]
       properties:
         content:
           type: array
           items: { $ref: '#/components/schemas/MerchantTransactionRow' }
-        page: { type: integer, minimum: 0 }
+        number: { type: integer, minimum: 0, description: Zero-based page index (Spring Page). }
         size: { type: integer, minimum: 1 }
         totalElements: { type: integer, format: int64, minimum: 0 }
         totalPages: { type: integer, minimum: 0 }
