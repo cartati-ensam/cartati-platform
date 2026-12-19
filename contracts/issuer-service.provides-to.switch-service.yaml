@@ -41,9 +41,9 @@
 #    - balance locked in one local transaction, no double debit (CFL-78).
 #    - prepaid card: never a negative balance → REFUSEE + SOLDE_INSUFFISANT (CFL-122).
 #    - virtual card expiring during an authorization (CFL-129): see authorize.
-#    No new endpoint in Sprint 2: the work is behind the existing ones.
+#    - refund: idempotent on refundId, never more than the payment (CFL-110).
 #
-#  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
+#  STATUS: Sprint 2 version (0.3.0). Approved state = tag contracts-sprint-2.
 #  The issuer also publishes card.operation.recorded through its outbox after
 #  each decision/ledger movement; that event is defined separately under
 #  contracts/events and is not an HTTP response.
@@ -53,7 +53,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to switch-service
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Provider: issuer-service (Team C). Consumer: switch-service (Team B).
     The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
@@ -131,6 +131,14 @@ paths:
           documents and tests this. A late retry of the SAME transactionId returns
           the stored decision; a NEW transactionId is checked again and refused
           (CARTE_EXPIREE).
+        - CFL-88: an authorization received AFTER its reversal is answered
+          REFUSEE + BANQUE_INDISPONIBLE, whatever its data, and debits nothing.
+          GET then returns ANNULEE.
+        - An authorization approved, then reversed, then sent again with the same
+          data returns the stored status ANNULEE, not REFUSEE. Other data: 409.
+        - A REFUSEE + BANQUE_INDISPONIBLE decided by the issuer (card-service
+          unavailable or account busy) IS stored: the same transactionId returns
+          it again. A new attempt needs a new transactionId.
       x-timeout-ms: 3000
       x-sprint: 1
       x-tickets: [CFL-74, CFL-89, CFL-122, CFL-129]
@@ -181,9 +189,11 @@ paths:
         - authorization found AUTORISEE → hold released, ledger REVERSAL, event
           card.operation.recorded (REVERSAL / ANNULEE);
         - authorization REFUSEE or already ANNULEE → nothing moves;
+        - authorization already refunded, even in part → nothing moves (a captured
+          payment cannot be reversed; the switch refuses it before calling);
         - no authorization yet → a "reversed" marker is stored for this
-          transactionId; a later authorization with it is answered REFUSEE and
-          debits nothing.
+          transactionId; a later authorization with it is answered REFUSEE +
+          BANQUE_INDISPONIBLE and debits nothing.
         The switch retries until it gets a 200 (CFL-86).
       x-timeout-ms: 3000
       x-sprint: 2
@@ -249,9 +259,21 @@ paths:
         forwards refundId unchanged. The issuer credits the account and records a
         REFUND ledger entry whose operationId is refundId. Repeating the same
         refundId returns the stored response without a second credit. Reusing a
-        refundId with different transaction or amount data returns 409.
+        refundId with different transaction, amount or currency data returns 409.
+
+        Payment status: only a CAPTUREE payment can be refunded (common.yaml).
+        The merchant module checks it before this call. The issuer is not told
+        about the capture, so in its own database the payment is still AUTORISEE:
+        that is the status it requires. Any other status is a 409.
+
+        Amount: the issuer also refuses a total of refunds above the payment.
+
+        Retry: only a credited refund is stored. REFUSEE + BANQUE_INDISPONIBLE
+        (account busy) is NOT stored and credits nothing: send the SAME refundId
+        again. After a timeout, also send the same refundId again, never a new one.
+        A refund is never reversed.
       x-timeout-ms: 3000
-      x-sprint: 3
+      x-sprint: 2
       x-tickets: [CFL-110]
       x-issuer-response-budget-ms: 2000
       requestBody:
@@ -261,12 +283,15 @@ paths:
             schema: { $ref: '#/components/schemas/RefundRequest' }
       responses:
         '200':
-          description: Refund credited or already credited
+          description: |
+            REMBOURSEE: credited now, or already credited with this refundId.
+            REFUSEE + BANQUE_INDISPONIBLE: account busy, nothing credited nor
+            stored, the same refundId can be sent again.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/RefundResponse' }
         '400':
-          description: Invalid request
+          description: Invalid request, or currency different from the payment (VALIDATION_ERROR)
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
@@ -276,7 +301,12 @@ paths:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '409':
-          description: Known refundId with different business data
+          description: |
+            Nothing is credited. Problem.code is one of:
+            - IDEMPOTENCY_CONFLICT: known refundId with another transaction, amount or currency;
+            - INVALID_STATUS_TRANSITION: the payment is not AUTORISEE at the issuer;
+            - REFUND_EXCEEDS_PAYMENT: the total refunded would exceed the payment;
+            - ACCOUNT_CLOSED: the account of the payment is closed.
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
@@ -327,10 +357,11 @@ components:
           allOf:
             - $ref: './common/common.yaml#/components/schemas/RefusalCode'
           description: |
-            Required when status is REFUSEE; absent for AUTORISEE and OTP_REQUIRED.
-            BANQUE_INDISPONIBLE may be returned by issuer-service when its
-            500 ms card-service check fails, or produced by the switch when the
-            issuer does not answer within 3 seconds.
+            Required when status is REFUSEE; absent for AUTORISEE, OTP_REQUIRED and ANNULEE.
+            BANQUE_INDISPONIBLE is returned by issuer-service when its 500 ms
+            card-service check fails, when the account stays busy (CFL-89), or when
+            the reversal arrived first (CFL-88). It is produced by the switch when
+            the issuer does not answer within 3 seconds.
         authorizationCode:
           type: string
           description: Generated by the issuer when status is AUTORISEE.
@@ -371,5 +402,5 @@ components:
         refusalCode:
           allOf:
             - $ref: './common/common.yaml#/components/schemas/RefusalCode'
-          description: Present only when status is REFUSEE.
+          description: Present only when status is REFUSEE. Always BANQUE_INDISPONIBLE (account busy, retry with the same refundId).
         respondedAt: { type: string, format: date-time }
