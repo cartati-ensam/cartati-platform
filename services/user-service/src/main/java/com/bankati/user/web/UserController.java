@@ -7,6 +7,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -15,12 +16,15 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.bankati.user.domain.Role;
 import com.bankati.user.dto.CreateUserRequest;
 import com.bankati.user.dto.CreatedUserResponse;
 import com.bankati.user.dto.UserResponse;
+import com.bankati.user.dto.UserStatsResponse;
+import com.bankati.user.dto.UserStatusFilter;
 import com.bankati.user.security.AuthenticatedUser;
 import com.bankati.user.security.CurrentUserProvider;
 import com.bankati.user.service.UserService;
@@ -64,12 +68,23 @@ public class UserController {
     }
 
     @GetMapping
-    @Operation(summary = "Lister les utilisateurs (paginé)")
+    @Operation(summary = "Lister les utilisateurs (paginé), filtrés par texte (nom ou téléphone), rôle et état")
     public Page<UserResponse> list(
             @RequestHeader(value = CurrentUserProvider.USER_ID_HEADER, required = false) UUID userId,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) Role role,
+            @RequestParam(required = false) UserStatusFilter status,
             @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         currentUserProvider.resolve(userId).requireAnyRole(Role.ADMIN);
-        return userService.findAll(pageable);
+        return userService.search(q, role, status, pageable);
+    }
+
+    @GetMapping("/stats")
+    @Operation(summary = "Compter les clients, agents, administrateurs et comptes verrouillés")
+    public UserStatsResponse stats(
+            @RequestHeader(value = CurrentUserProvider.USER_ID_HEADER, required = false) UUID userId) {
+        currentUserProvider.resolve(userId).requireAnyRole(Role.ADMIN);
+        return userService.stats();
     }
 
     @GetMapping("/me")
@@ -89,12 +104,34 @@ public class UserController {
     }
 
     @PatchMapping("/{id}/block")
-    @Operation(summary = "Bloquer un utilisateur")
+    @Operation(summary = "Bloquer un utilisateur (un agent : clients uniquement)")
     public UserResponse block(
             @RequestHeader(value = CurrentUserProvider.USER_ID_HEADER, required = false) UUID userId,
             @PathVariable UUID id) {
         AuthenticatedUser caller = currentUserProvider.resolve(userId);
-        caller.requireAnyRole(Role.ADMIN);
+        caller.requireAnyRole(Role.ADMIN, Role.AGENT);
         return userService.block(id, caller);
+    }
+
+    @PatchMapping("/{id}/unblock")
+    @Operation(summary = "Débloquer un utilisateur, y compris après trop d'échecs de connexion (un agent : clients uniquement)")
+    public UserResponse unblock(
+            @RequestHeader(value = CurrentUserProvider.USER_ID_HEADER, required = false) UUID userId,
+            @PathVariable UUID id) {
+        AuthenticatedUser caller = currentUserProvider.resolve(userId);
+        caller.requireAnyRole(Role.ADMIN, Role.AGENT);
+        return userService.unblock(id, caller);
+    }
+
+    @PostMapping("/{id}/reset-password")
+    @Operation(summary = "Générer un mot de passe provisoire, affiché une seule fois (administrateur)")
+    public ResponseEntity<CreatedUserResponse> resetPassword(
+            @RequestHeader(value = CurrentUserProvider.USER_ID_HEADER, required = false) UUID userId,
+            @PathVariable UUID id) {
+        AuthenticatedUser caller = currentUserProvider.resolve(userId);
+        caller.requireAnyRole(Role.ADMIN);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())   // aucun cache ne doit garder le mot de passe
+                .body(userService.resetPassword(id, caller));
     }
 }

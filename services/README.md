@@ -20,6 +20,23 @@ Règle appliquée dans `UserService.checkCreationAllowed`, couverte par `UserSer
 (`agent_can_create_a_client`, `agent_cannot_create_an_admin`, `agent_cannot_create_an_agent`,
 `agent_cannot_create_a_merchant_or_a_teacher`).
 
+### user-service : administration des comptes (CFL-154)
+
+| Endpoint | Rôles | Effet |
+|---|---|---|
+| `GET /api/users?q=&role=&status=&page=&size=` | ADMIN | liste filtrée ; les totaux sont dans l'objet `page` de la réponse |
+| `GET /api/users/stats` | ADMIN | `{clients, agents, admins, locked}` |
+| `PATCH /api/users/{id}/block` et `/unblock` | ADMIN ; AGENT sur un CLIENT uniquement | un déblocage remet aussi `failedAttempts` et `lockedAt` à zéro |
+| `POST /api/users/{id}/reset-password` | ADMIN | `{user, temporaryPassword}`, mot de passe affiché une seule fois et à changer à la connexion suivante |
+
+- **`q` :** partie du nom (« prénom nom » ou « nom prénom ») ou du téléphone.
+- **`status` :** `ACTIVE`, `BLOCKED` (blocage manuel) ou `LOCKED` (5 échecs de connexion). Dans `UserResponse`, un compte
+  verrouillé a `status: BLOCKED` et `lockedAt` renseigné.
+- **Son propre compte :** un administrateur ne peut ni le bloquer, ni réinitialiser son mot de passe (il passe par
+  `change-password`, qui exige l'actuel).
+- La réinitialisation ne débloque pas un compte verrouillé : ce sont deux actions séparées.
+- **Limite connue :** un agent peut débloquer un client bloqué par un administrateur, car l'auteur du blocage n'est pas enregistré.
+
 ### user-service : le JWT (CFL-58)
 
 `POST /api/auth/login` renvoie `accessToken`, `tokenType` (`Bearer`) et `expiresIn` (en secondes), en plus

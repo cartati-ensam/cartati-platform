@@ -39,10 +39,10 @@ class UsersSchemaMigrationTest {
     UserRepository userRepository;
 
     @Test
-    void v1_and_v2_are_applied() {
+    void every_migration_is_applied() {
         List<String> versions = jdbc.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String.class);
-        assertThat(versions).containsExactly("1", "2");
+        assertThat(versions).containsExactly("1", "2", "3");
     }
 
     @Test

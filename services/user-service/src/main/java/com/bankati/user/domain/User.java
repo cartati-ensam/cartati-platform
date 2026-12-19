@@ -74,6 +74,13 @@ public class User {
     @Column(name = "locked_at")
     private Instant lockedAt;
 
+    /**
+     * Dernière connexion réussie (null si jamais connecté). Lecture seule ici : écrite par
+     * UserRepository.recordLogin, pour que deux connexions simultanées ne se heurtent pas au champ version.
+     */
+    @Column(name = "last_login_at", insertable = false, updatable = false)
+    private Instant lastLoginAt;
+
     /** Verrouillage optimiste : empêche deux modifications simultanées de s'écraser. */
     @Version
     private Long version;
@@ -120,13 +127,32 @@ public class User {
         return lockedAt;
     }
 
+    public Instant getLastLoginAt() {
+        return lastLoginAt;
+    }
+
     public void changePassword(String newPasswordHash) {
         this.passwordHash = newPasswordHash;
         this.mustChangePassword = false;
     }
 
+    /** Remplace le mot de passe par un provisoire, à changer à la prochaine connexion. Ne débloque pas le compte. */
+    public void resetPassword(String temporaryPasswordHash) {
+        this.passwordHash = temporaryPasswordHash;
+        this.mustChangePassword = true;
+    }
+
+    /** Blocage manuel : remplace un éventuel verrouillage automatique (lockedAt). */
     public void block() {
         this.status = UserStatus.BLOCKED;
+        this.lockedAt = null;
+    }
+
+    /** Annule un blocage manuel ou un verrouillage après trop d'échecs ; le compteur repart à zéro. */
+    public void unblock() {
+        this.status = UserStatus.ACTIVE;
+        this.failedAttempts = 0;
+        this.lockedAt = null;
     }
 
     public boolean isBlocked() {
