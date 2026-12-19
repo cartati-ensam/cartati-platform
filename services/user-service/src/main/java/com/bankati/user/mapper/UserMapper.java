@@ -12,7 +12,8 @@ import com.bankati.user.dto.UserResponse;
 @Component
 public class UserMapper {
 
-    public UserResponse toResponse(User user) {
+    /** @param createdBy nom du créateur, null s'il n'y en a pas */
+    public UserResponse toResponse(User user, String createdBy) {
         return new UserResponse(
                 user.getId(),
                 user.getPhoneNumber(),
@@ -22,6 +23,10 @@ public class UserMapper {
                 user.getRole(),
                 user.getStatus(),
                 user.isMustChangePassword(),
-                user.getCreatedAt());
+                user.getCreatedAt(),
+                user.getLastLoginAt(),
+                user.getFailedAttempts(),
+                user.getLockedAt(),
+                createdBy);
     }
 }

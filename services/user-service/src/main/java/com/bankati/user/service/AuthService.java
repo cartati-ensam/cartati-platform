@@ -1,5 +1,6 @@
 package com.bankati.user.service;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import com.bankati.user.security.AccessTokenIssuer;
@@ -60,6 +61,7 @@ public class AuthService {
             throw new InvalidCredentialsException();// échecs 1 à 4 → 401
         }
         user.registerSuccessfulLogin();
+        userRepository.recordLogin(user.getId(), Instant.now());
         log.info("Connexion réussie id={} role={}", user.getId(), user.getRole());
         AccessTokenIssuer.AccessToken token = accessTokenIssuer.issueFor(user);
         return new LoginResponse(token.value(), "Bearer", token.ttl().toSeconds(),
