@@ -47,10 +47,12 @@
 #    The check changes nothing in card_db, so calling it twice with the same
 #    transactionId is harmless (OTP resubmit, duplicate from the switch).
 #    A single-use virtual card is marked used by card-service when it consumes
-#    card.operation.recorded (AUTHORIZATION / AUTORISEE), not here.
+#    card.operation.recorded (AUTHORIZATION / AUTORISEE), not here. It stays used
+#    even if that payment is later reversed or refunded.
 #    Two simultaneous payments with the same single-use virtual card: the
 #    issuer refuses the second one itself, under its account lock, because an
-#    AUTORISEE authorization already exists for that card_id.
+#    AUTORISEE authorization already exists for that card_id. It knows the card
+#    is single use from "singleUse" in the answer (0.2.1, CFL-128; used by CFL-129).
 #
 #  FROM result TO THE REFUSAL CODE SENT TO THE SWITCH (decided by issuer-service)
 #    OK                        → continue (OTP, limits, balance)
@@ -68,8 +70,16 @@
 #  virtual_cards (CFL-126 creates them, CFL-128 checks them). The issuer maps
 #  them with the table above (CFL-129 for a card expiring mid-authorization).
 #
-#  STATUS: Sprint 2 version (0.2.0). Approved state = tag contracts-sprint-2.
-#  Only Team C must approve it (P5 + P6).
+#  0.2.1 (CFL-128), additive only, nothing breaks for the issuer:
+#    - "singleUse" in the answer, for a VIRTUAL card only.
+#    - A VIRTUAL card closed by the expiry job answers VIRTUAL_EXPIRED, not
+#      CLOSED, so the customer gets the true reason (CARTE_EXPIREE).
+#    - A card locked to a merchant and a request WITHOUT merchantId:
+#      VIRTUAL_WRONG_MERCHANT (leaving merchantId out never bypasses the lock).
+#
+#  STATUS: Sprint 2 version (0.2.1). Approved state = tag contracts-sprint-2.1.
+#  0.2.0 was approved by Team C (P5 + P6). 0.2.1 is additive only (a new optional
+#  field, no change for the consumer): approved by the provider, P6.
 #
 #  DECISIONS (with P6):
 #    - CARTE_INCONNUE and CVV_INVALIDE are added to common.yaml RefusalCode,
@@ -83,7 +93,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — card-service provides to issuer-service (internal card check)
-  version: 0.2.0
+  version: 0.2.1
   description: |
     Provider: card-service (Team C, P6). Consumer: issuer-service (Team C, P5).
     Internal: not exposed through the gateway.
@@ -106,7 +116,8 @@ paths:
         Called by issuer-service for every authorization, before any money moves.
         Read-only and idempotent. Answers in under 500 ms; past that, the issuer refuses the payment.
         Sprint 2 (CFL-128): the VIRTUAL_* results are returned for a VIRTUAL card,
-        checked after the CLASSIC checks, in the enum order.
+        checked after the CLASSIC checks, in the enum order. Exception: a VIRTUAL
+        card closed by the expiry job answers VIRTUAL_EXPIRED instead of CLOSED.
       x-sprint: 1
       x-tickets: [CFL-39, CFL-128]
       requestBody:
@@ -186,7 +197,9 @@ components:
         amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }   # virtual card: max amount
         merchantId:
           type: string
-          description: Virtual card locked to one merchant → compared with virtual_cards.merchant_id.
+          description: |
+            Virtual card locked to one merchant → compared with virtual_cards.merchant_id.
+            Absent while the card is locked to a merchant → VIRTUAL_WRONG_MERCHANT.
 
     # What card-service ANSWERS
     CardVerificationResponse:
@@ -212,6 +225,12 @@ components:
           description: Current card status, for information. Decide on "result", not on this field.
         maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
         checkedAt: { type: string, format: date-time }
+        singleUse:
+          type: boolean
+          description: |
+            VIRTUAL card only (0.2.1, CFL-128): true for a single-use card. Absent for
+            the other cards. issuer-service uses it under its account lock to refuse
+            a second simultaneous payment on the same single-use card (CFL-129).
 
     # Why a card can or cannot pay. Only card-service decides these; the issuer
     # maps them to the RefusalCode it sends to the switch (table in the header).
