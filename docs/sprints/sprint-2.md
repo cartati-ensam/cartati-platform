@@ -2,7 +2,7 @@
 
 Sprint goal: failures handled. That covers timeout + reversal, idempotency, late answers, fault mode, the balance lock, and prepaid and virtual cards.
 
-Contracts: tag `contracts-sprint-2`, then `contracts-sprint-2.1` (CFL-128: `singleUse` in the card check, additive) ([contracts/README.md](../../contracts/README.md)). "Exposes" = you implement it. "Calls" = you call someone else's. A ticket with no endpoint is listed so nobody waits for a contract that does not exist.
+Contracts: tag `contracts-sprint-2`, then `contracts-sprint-2.1` (CFL-128: `singleUse` in the card check, additive), then `contracts-sprint-2.2` (CFL-110: refund and reversal rules; CFL-115: download of the clearing file) ([contracts/README.md](../../contracts/README.md)). "Exposes" = you implement it. "Calls" = you call someone else's. A ticket with no endpoint is listed so nobody waits for a contract that does not exist.
 
 ## Per person
 
