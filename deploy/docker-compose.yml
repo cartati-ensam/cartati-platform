@@ -112,6 +112,8 @@ services:
       DB_USERNAME: switch
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       PAN_HASH_KEY: ${PAN_HASH_KEY:?set PAN_HASH_KEY in .env}   # HMAC key of panHash sent to fraud-service
+      # Shared secret checked on GET /api/clearing/files/{date} (module clearing). Same value as issuer-service.
+      CLEARING_ACCESS_TOKEN: ${CLEARING_ACCESS_TOKEN:?set CLEARING_ACCESS_TOKEN in .env}
     depends_on: *needs-db-and-rabbit
 
   fraud-service:   # modules: detection (P4 Safia), token (P4 Safia, bonus)
@@ -142,6 +144,8 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       OTP_HMAC_SECRET: ${OTP_HMAC_SECRET:?set OTP_HMAC_SECRET in .env}   # HMAC key of the one-time codes (CFL-81)
       OTP_ENCRYPTION_KEY: ${OTP_ENCRYPTION_KEY:?set OTP_ENCRYPTION_KEY in .env}   # AES key, code shown in the app (CFL-84)
+      # Shared secret sent to switch-service to download the clearing file (module reconciliation). Same value as switch-service.
+      CLEARING_ACCESS_TOKEN: ${CLEARING_ACCESS_TOKEN:?set CLEARING_ACCESS_TOKEN in .env}
     depends_on: *needs-db-and-rabbit
 
   card-service:   # P6 Soufiane. Kept apart on purpose: it isolates the card numbers
