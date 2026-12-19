@@ -2,7 +2,7 @@
 
 Sprint goal: failures handled. That covers timeout + reversal, idempotency, late answers, fault mode, the balance lock, and prepaid and virtual cards.
 
-Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/README.md)). "Exposes" = you implement it. "Calls" = you call someone else's. A ticket with no endpoint is listed so nobody waits for a contract that does not exist.
+Contracts: tag `contracts-sprint-2`, then `contracts-sprint-2.1` (CFL-128: `singleUse` in the card check, additive) ([contracts/README.md](../../contracts/README.md)). "Exposes" = you implement it. "Calls" = you call someone else's. A ticket with no endpoint is listed so nobody waits for a contract that does not exist.
 
 ## Per person
 
@@ -42,7 +42,7 @@ Contracts: tag `contracts-sprint-2` ([contracts/README.md](../../contracts/READM
 | **P6 Soufiane** (card-service + app) | CFL-120 | exposes `POST /api/cards` with `productType: PREPAID` on an account from `openAccount` | Swagger of card-service |
 | | CFL-123 | calls `closeAccount`, then closes the card and publishes `card.status.changed` (`CLOSED`) | issuer-service.provides-to.card-service · `closeAccount` |
 | | CFL-126, CFL-127 | exposes `POST /api/cards/virtual` (CRD-03) + the app screen | Swagger of card-service |
-| | CFL-128 | exposes the `VIRTUAL_*` results of `POST /internal/v1/cards/verify` | card-service.provides-to.issuer-service · `verifyCard` |
+| | CFL-128 | exposes the `VIRTUAL_*` results and `singleUse` of `POST /internal/v1/cards/verify` (0.2.1) | card-service.provides-to.issuer-service · `verifyCard` |
 | | CFL-121 (app) | calls `topUpPrepaid` from the app | issuer-service.provides-to.cardholder-app · `topUpPrepaid` |
 | | CFL-156 (app) | calls `depositCash` (agent screens G-03, G-04) and `getCardUsage` (C-03, C-04) | issuer-service.provides-to.cardholder-app · `depositCash`, `getCardUsage` |
 | **P7 Mouad** (issuer · reconciliation, platform) | CFL-124 | no endpoint: test of a top-up and a payment at the same time | uses `topUpPrepaid` + `authorize` |
