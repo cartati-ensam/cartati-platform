@@ -97,7 +97,6 @@ class GatewayRoutesTest {
             "MERCHANT,   GET,  /api/merchants/42/transactions,           acquirer-service",
             "MERCHANT,   GET,  /api/terminals/7,                         acquirer-service",
             "ENSEIGNANT, POST, /api/admin/fault-mode,                    switch-service",
-            "CLIENT,     POST, /api/tokens,                              fraud-service",
             "CLIENT,     GET,  /api/issuer/accounts?holderId=1,          issuer-service",
             "AGENT,      POST, /api/issuer/accounts/9/deposits,          issuer-service",
             "CLIENT,     POST, /api/issuer/prepaid/5/topup,              issuer-service",
@@ -151,7 +150,10 @@ class GatewayRoutesTest {
             "POST, /api/issuer/refunds",
             "POST, /api/fraud/evaluate",
             "PUT,  /api/fraud/rules",
-            "POST, /api/tokens/detokenize"
+            "POST, /api/tokens/detokenize",
+            "POST, /api/tokens",                     // CFL-133: card number in clear, card-service only
+            "POST, /api/tokens/resolve",
+            "POST, /api/tokens/abc/revoke"
     })
     void internal_endpoints_are_not_exposed(String method, String path) {
         call(method, path, "ADMIN").expectStatus().isNotFound();

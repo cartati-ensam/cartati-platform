@@ -123,6 +123,8 @@ services:
       DB_HOST: postgres
       DB_USERNAME: fraud
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      # AES-256 key of the wallet's card numbers (module token). Without it the token module answers 503.
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?set TOKEN_ENCRYPTION_KEY in .env}
     depends_on:
       discovery-service: { condition: service_healthy }
       postgres: { condition: service_healthy }
@@ -153,4 +155,5 @@ services:
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       CARD_PAN_KEY: ${CARD_PAN_KEY:?set CARD_PAN_KEY in .env}     # AES-256 key of the card numbers
       CARD_HMAC_KEY: ${CARD_HMAC_KEY:?set CARD_HMAC_KEY in .env}   # HMAC key of pan_hash and cvv_hmac
+      FRAUD_SERVICE_URL: http://fraud-service:8089                  # token module, mobile wallet (CFL-133)
     depends_on: *needs-db-and-rabbit

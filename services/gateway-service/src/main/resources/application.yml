@@ -24,7 +24,7 @@ spring:
             allow-credentials: false                # JWT dans Authorization, pas de cookie
             max-age: 3600
       # Liste des chemins ouverts aux frontends. Un chemin absent répond 404 : les appels entre services
-      # (/internal/**, /api/switch/**, /api/fraud/**, /api/issuer/authorizations et /refunds) ne passent
+      # (/internal/**, /api/switch/**, /api/fraud/**, /api/tokens/**, /api/issuer/authorizations et /refunds) ne passent
       # jamais par ici. Ne pas les ajouter : ils contournent les contrôles de l'acquéreur et du switch.
       routes:
         - id: user-service
@@ -39,10 +39,8 @@ spring:
           uri: lb://switch-service
           predicates:
             - Path=/api/admin/fault-mode/**
-        - id: fraud-service                         # jeton du portefeuille seulement (TOK-01)
-          uri: lb://fraud-service
-          predicates:
-            - Path=/api/tokens
+        # Pas de route vers fraud-service (CFL-133) : POST /api/tokens reçoit le numéro de carte en clair et
+        # n'est appelé que par card-service, qui vérifie le porteur. L'app passe par POST /api/cards/{id}/wallet.
         - id: issuer-service                        # pas /api/issuer/** : voir ci-dessus
           uri: lb://issuer-service
           predicates:
