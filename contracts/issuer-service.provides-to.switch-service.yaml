@@ -43,7 +43,7 @@
 #    - virtual card expiring during an authorization (CFL-129): see authorize.
 #    - refund: idempotent on refundId, never more than the payment (CFL-110).
 #
-#  STATUS: Sprint 2 version (0.3.0). Approved state = tag contracts-sprint-2.
+#  STATUS: Sprint 2 version (0.3.0). Approved state = tag contracts-sprint-2.2.
 #  The issuer also publishes card.operation.recorded through its outbox after
 #  each decision/ledger movement; that event is defined separately under
 #  contracts/events and is not an HTTP response.
