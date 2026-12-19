@@ -17,6 +17,7 @@ File name: `<provider>.provides-to.<consumer>.yaml`. The provider implements it,
 | `issuer-service.provides-to.card-service.yaml` | issuer-service, module `authorization` (C, P5 Btissam) | card-service (C, P6 Soufiane) |
 | `card-service.provides-to.issuer-service.yaml` | card-service (C, P6 Soufiane) | issuer-service, module `authorization` (C, P5 Btissam) |
 | `acquirer-service.provides-to.merchant-web.yaml` | acquirer-service, modules `merchant` (P2 Mohamed) and `payment` (P1 Hanane) | merchant-web (A) |
+| `switch-service.provides-to.issuer-service.yaml` | switch-service, module `clearing` (B, P4 Safia) | issuer-service, module `reconciliation` (C, P7 Mouad): download of the clearing file |
 | `clearing-file.schema.json` | switch-service, module `clearing` (B, P4 Safia) | issuer-service, module `reconciliation` (C, P7 Mouad) |
 | `events/` | message schemas on RabbitMQ (producer and consumers in [events/README.md](events/README.md)) | |
 | `common/` | statuses, refusal codes, money, error format, referenced by all | |

@@ -1,0 +1,110 @@
+# =============================================================================
+#  CONTRACT: switch-service PROVIDES TO issuer-service
+#  Team B (switch-service, module clearing, P4 Safia) ◀──calls── Team C
+#  (issuer-service, module reconciliation, P7 Mouad)
+#  x-sprint on each operation = sprint where it is coded.
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    The download of the end-of-day clearing file. Every evening the clearing
+#    module builds the file of the day, then publishes clearing.file.ready
+#    (contracts/events/clearing.file.ready.schema.json). The reconciliation
+#    module receives the event and downloads the file with THIS endpoint, at
+#    the event's downloadPath. The file body follows
+#    contracts/clearing-file.schema.json.
+#
+#  WHO CAN CALL IT?
+#    Only issuer-service. The call goes service to service (Eureka), NEVER
+#    through the gateway: the gateway has no route to /api/clearing/**
+#    (GatewayRoutesTest checks it). Every request carries the shared secret
+#    CLEARING_ACCESS_TOKEN (deploy/.env) in the Authorization header:
+#        Authorization: Bearer <CLEARING_ACCESS_TOKEN>
+#    switch-service compares it in constant time (MessageDigest.isEqual) and
+#    answers 401 when it is missing or wrong. The secret is never logged.
+#
+#  TIMEOUTS: 5000 ms (not on the payment path; the file can hold a full day).
+#
+#  RULES
+#    - Same date = same bytes on every download (sorted lines, generatedAt
+#      stored once). The SHA-256 of the body equals the event's sha256, and is
+#      also sent in the X-Content-SHA256 header. Reconciliation refuses a file
+#      whose hash differs.
+#    - Only masked card numbers in the file. Never the full PAN.
+#    - A date with no batch yet answers 404 CLEARING_FILE_NOT_FOUND: the file
+#      is never built on demand by this GET.
+#
+#  STATUS: proposal (CFL-115, CFL-116). Approved state = next contracts tag.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI — switch-service provides to issuer-service (clearing file)
+  version: 0.1.0
+  description: |
+    Provider: switch-service, module clearing (Team B, P4). Consumer: issuer-service, module reconciliation (Team C, P7).
+    Timeout: 5000 ms. Service to service only, never through the gateway.
+
+servers:
+  - url: http://localhost:8084   # switch-service port (module clearing) when run locally
+
+security:
+  - clearingToken: []
+
+paths:
+
+  # ── 1. Download the clearing file of one business day ──────────────────────
+  /api/clearing/files/{date}:
+    get:
+      operationId: getClearingFile
+      summary: Download the end-of-day clearing file of one business day.
+      description: |
+        Called by the reconciliation module after clearing.file.ready, at the event's downloadPath.
+        Read only, so calling it twice is safe. Timeout budget 5000 ms.
+      x-sprint: 3
+      x-tickets: [CFL-115, CFL-116]
+      x-timeout-ms: 5000
+      parameters:
+        - name: date
+          in: path
+          required: true
+          description: Business day covered (UTC), ISO 8601 date, e.g. 2027-01-15. Same as the file's businessDate.
+          schema:
+            type: string
+            format: date
+            pattern: '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      responses:
+        '200':
+          description: The clearing file. Same bytes on every download for the same date.
+          headers:
+            X-Content-SHA256:
+              description: Hex SHA-256 of the exact body bytes. Equal to the event's sha256.
+              schema:
+                type: string
+                pattern: '^[0-9a-f]{64}$'
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Follows contracts/clearing-file.schema.json (fileId, businessDate, generatedAt, currency, transactions, totals).
+        '400':
+          description: The date is not a valid ISO 8601 date (code VALIDATION_ERROR)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '401':
+          description: Authorization header missing or wrong token (code UNAUTHENTICATED)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+        '404':
+          description: No clearing batch for this date yet (code CLEARING_FILE_NOT_FOUND)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  securitySchemes:
+    clearingToken:
+      type: http
+      scheme: bearer
+      description: The shared secret CLEARING_ACCESS_TOKEN from deploy/.env (256 bits minimum). Not a JWT.

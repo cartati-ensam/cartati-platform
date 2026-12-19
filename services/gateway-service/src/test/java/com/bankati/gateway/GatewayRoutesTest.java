@@ -153,7 +153,8 @@ class GatewayRoutesTest {
             "POST, /api/tokens/detokenize",
             "POST, /api/tokens",                     // CFL-133: card number in clear, card-service only
             "POST, /api/tokens/resolve",
-            "POST, /api/tokens/abc/revoke"
+            "POST, /api/tokens/abc/revoke",
+            "GET, /api/clearing/files/2027-01-15"
     })
     void internal_endpoints_are_not_exposed(String method, String path) {
         call(method, path, "ADMIN").expectStatus().isNotFound();
