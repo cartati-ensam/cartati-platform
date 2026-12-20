@@ -102,6 +102,7 @@ class GatewayRoutesTest {
             "CLIENT,     POST, /api/issuer/prepaid/5/topup,              issuer-service",
             "CLIENT,     GET,  /api/issuer/otp/pending,                  issuer-service",
             "CLIENT,     GET,  /api/issuer/cards/5/usage,                issuer-service",
+            "ADMIN,      GET,  /api/reconciliation/reports/2027-01-15,   issuer-service",
             "CLIENT,     GET,  /api/cardholders/me,                      card-service",
             "CLIENT,     PUT,  /api/cards/5/limits,                      card-service",
             "CLIENT,     GET,  /api/operations/8?type=AUTHORIZATION,     card-service"

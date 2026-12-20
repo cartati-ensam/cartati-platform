@@ -1,6 +1,6 @@
 # =============================================================================
 #  CONTRACT: issuer-service PROVIDES TO cardholder-app
-#  Team C: issuer-service, module authorization (P5 Btissam)
+#  Team C: issuer-service, modules authorization (P5 Btissam) and reconciliation (P7 Mouad)
 #  ◀──calls── cardholder-app (Angular + Ionic, P6 Soufiane), through the gateway
 #  x-sprint on each operation = sprint where it is coded.
 #  Replaces ISS-01 to ISS-06 of cartati-team-c/MISSING-ENDPOINTS.md.
@@ -17,7 +17,8 @@
 #  (INSUFFICIENT_FUNDS, MAX_BALANCE_EXCEEDED, ACCOUNT_CLOSED): common.yaml allows a
 #  code specific to one service. An invalid field (amountMinor < 1...) is 400 VALIDATION_ERROR.
 #
-#  STATUS: Sprint 2 version (0.2.0: 0.1.0 + depositCash and getCardUsage, CFL-156). Approved state = tag contracts-sprint-2.
+#  STATUS: 0.3.0 (Sprint 3) adds getReconciliationReport (CFL-118), to approve by P7 Mouad and P6 Soufiane.
+#  Sprint 2 version (0.2.0: 0.1.0 + depositCash and getCardUsage, CFL-156). Approved state = tag contracts-sprint-2.
 #  To approve by P5 Btissam (provider) and P6 Soufiane (consumer).
 # =============================================================================
 
@@ -25,11 +26,11 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to cardholder-app
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    Provider: issuer-service, module authorization (Team C, P5). Consumer: cardholder-app (Team C, P6),
-    through the gateway (routes /api/issuer/accounts/**, /api/issuer/prepaid/**, /api/issuer/otp/**,
-    /api/issuer/cards/**).
+    Provider: issuer-service, modules authorization (Team C, P5) and reconciliation (Team C, P7).
+    Consumer: cardholder-app (Team C, P6), through the gateway (routes /api/issuer/accounts/**,
+    /api/issuer/prepaid/**, /api/issuer/otp/**, /api/issuer/cards/**, /api/reconciliation/**).
 
 servers:
   - url: http://localhost:8080   # through the gateway
@@ -247,6 +248,38 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
 
+  /api/reconciliation/reports/{date}:
+    get:
+      operationId: getReconciliationReport
+      summary: Discrepancy report of one day, for the reconciliation page. ADMIN.
+      description: |
+        Result of the batch that compares the clearing file of the switch with the
+        operations of the issuer. The gateway reserves /api/reconciliation/** to ADMIN.
+        The file of a day is ready at 00:05 UTC the next day: a day not reconciled yet
+        is 404 NOT_FOUND. Read only.
+      x-sprint: 3
+      x-tickets: [CFL-118]
+      parameters:
+        - name: date
+          in: path
+          required: true
+          description: Reconciled day, UTC.
+          schema: { type: string, format: date, example: '2027-01-15' }
+      responses:
+        '200':
+          description: The report of the day
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconciliationReport' }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
 components:
   parameters:
     AccountId:
@@ -381,3 +414,42 @@ components:
         currency: { $ref: './common/common.yaml#/components/schemas/Currency' }
         maskedPan: { $ref: './common/common.yaml#/components/schemas/MaskedPan' }
         expiresAt: { type: string, format: date-time }
+
+    ReconciliationReport:
+      type: object
+      required: [date, status, matchedCount, mismatchCount, discrepancies]
+      properties:
+        date: { type: string, format: date }
+        status:
+          type: string
+          enum: [RUNNING, COMPLETED, FAILED]
+          description: The counts and the list are final only when COMPLETED.
+        matchedCount: { type: integer, minimum: 0 }
+        mismatchCount: { type: integer, minimum: 0 }
+        discrepancies:
+          type: array
+          description: Empty when everything matches.
+          items: { $ref: '#/components/schemas/Discrepancy' }
+
+    Discrepancy:
+      type: object
+      required: [transactionId, operationId, type, kind, status]
+      properties:
+        transactionId: { $ref: './common/common.yaml#/components/schemas/TransactionId' }
+        operationId:
+          type: string
+          format: uuid
+          description: The refundId for a REFUND, the transactionId for a CAPTURE.
+        type: { type: string, enum: [CAPTURE, REFUND] }
+        kind:
+          type: string
+          enum: [MISSING_AT_CLEARING, MISSING_AT_ISSUER, AMOUNT_MISMATCH]
+        clearingAmountMinor:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/AmountMinor'
+          description: Amount in the clearing file. Absent for MISSING_AT_CLEARING.
+        issuerAmountMinor:
+          allOf:
+            - $ref: './common/common.yaml#/components/schemas/AmountMinor'
+          description: Amount known by the issuer. Absent for MISSING_AT_ISSUER.
+        status: { type: string, enum: [OPEN, RESOLVED] }
