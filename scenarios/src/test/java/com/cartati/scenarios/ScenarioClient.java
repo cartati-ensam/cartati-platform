@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -18,8 +19,10 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Shared HTTP client for CARTATI end-to-end integration scenarios (CFL-94, CFL-95, CFL-112, CFL-136).
- * All calls go through the API Gateway (default http://localhost:8080).
+ * Shared HTTP client for CARTATI end-to-end integration scenarios (CFL-94, CFL-95, CFL-112, CFL-119, CFL-136).
+ * All calls go through the API Gateway (default http://localhost:8080), except the end-of-day clearing (CFL-119):
+ * /api/clearing/** is not routed by the gateway, so it goes to switch-service directly (default
+ * http://localhost:8084, published on 127.0.0.1 only) with the CLEARING_ACCESS_TOKEN of deploy/.env.
  * Never logs PAN, CVV, OTP or passwords.
  */
 public class ScenarioClient {
@@ -30,6 +33,8 @@ public class ScenarioClient {
     private final String baseUrl;
     private final String adminPhone;
     private final String adminPassword;
+    private final String switchUrl;
+    private final String clearingToken;
     private String adminJwt;
 
     public ScenarioClient() {
@@ -37,6 +42,8 @@ public class ScenarioClient {
         this.baseUrl = resolve("scenario.baseUrl", "SCENARIO_BASE_URL", dotEnv, "http://localhost:8080");
         this.adminPhone = resolve("scenario.adminPhone", "ADMIN_PHONE", dotEnv, "0600000000");
         this.adminPassword = resolve("scenario.adminPassword", "ADMIN_PASSWORD", dotEnv, "change-me");
+        this.switchUrl = resolve("scenario.switchUrl", "SCENARIO_SWITCH_URL", dotEnv, "http://localhost:8084");
+        this.clearingToken = resolve("scenario.clearingToken", "CLEARING_ACCESS_TOKEN", dotEnv, "");
         RestAssured.baseURI = this.baseUrl;
     }
 
@@ -380,6 +387,7 @@ public class ScenarioClient {
                 .get("/api/admin/fault-mode/journal");
     }
 
+    /** POST /api/acquirer/payments/{id}/capture: AUTORISEE -> CAPTUREE, the switch then puts it in the clearing file. */
     public Response capturePayment(String jwt, UUID transactionId) {
         return authed(jwt)
                 .when()
@@ -409,6 +417,52 @@ public class ScenarioClient {
         return authed(merchantJwt)
                 .when()
                 .get("/api/merchants/{merchantId}/transactions/{transactionId}", merchantId, transactionId);
+    }
+
+    /** True if the clearing file of {@code day} was already generated: there is one file per day, never regenerated. */
+    public boolean clearingFileExists(LocalDate day) {
+        return switchDirect().when().get("/api/clearing/files/{date}", day.toString()).statusCode() == 200;
+    }
+
+    /**
+     * End-of-day batch on demand (the switch also runs it at 00:05 UTC for the day before): generates the clearing
+     * file of {@code day} and publishes clearing.file.ready; issuer-service then settles and reconciles by itself.
+     * 201 created, 200 already generated (same file).
+     */
+    public Response generateClearingFile(LocalDate day) {
+        return switchDirect().queryParam("date", day.toString()).when().post("/api/clearing/generate");
+    }
+
+    /** GET /api/reconciliation/reports/{date} (ADMIN): 404 until the batch of that day ran. */
+    public Response getReconciliationReport(String adminJwt, LocalDate day) {
+        return authed(adminJwt).when().get("/api/reconciliation/reports/{date}", day.toString());
+    }
+
+    /** Polls the report of {@code day} until it is COMPLETED or FAILED, at most {@code maxWait}. */
+    public Response pollReconciliationReport(String adminJwt, LocalDate day, Duration maxWait) {
+        Instant deadline = Instant.now().plus(maxWait);
+        Response latest;
+        do {
+            latest = getReconciliationReport(adminJwt, day);
+            if (latest.statusCode() == 200) {
+                String status = latest.jsonPath().getString("status");
+                if ("COMPLETED".equals(status) || "FAILED".equals(status)) {
+                    return latest;
+                }
+            }
+            sleepMillis(500);
+        } while (Instant.now().isBefore(deadline));
+        return latest;
+    }
+
+    /** switch-service without the gateway, with the clearing token (never logged). */
+    private RequestSpecification switchDirect() {
+        if (clearingToken.isBlank()) {
+            throw new IllegalStateException("CLEARING_ACCESS_TOKEN is missing: set it in deploy/.env");
+        }
+        return given()
+                .baseUri(switchUrl)
+                .header("Authorization", "Bearer " + clearingToken);
     }
 
     private RequestSpecification authed(String jwt) {
