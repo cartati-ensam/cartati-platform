@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://cartati/contracts/events/card.operation.recorded.schema.json",
   "title": "Event card.operation.recorded (v1.0)",
-  "$comment": "EXCHANGE: issuer (topic, durable). ROUTING KEY: card.operation.recorded. PRODUCER: issuer-service, module authorization (Team C, P5), through its outbox_events table, in the same DB transaction as the decision or the ledger entry. CONSUMER: card-service (Team C, P6), queue card-service.card.operation.recorded: fills card_transactions, shown in the cardholder app. WHY THIS EVENT EXISTS: transaction.status.changed comes from the acquirer, which only knows the masked PAN, so card-service could not tell which card a payment belongs to. The issuer knows the cardId. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) one event per decision (AUTORISEE / REFUSEE) and per ledger movement (reversal, refund, top-up). (2) (operationId, type) is unique: operationId = transactionId for AUTHORIZATION and REVERSAL, refund_id for REFUND, topups.id for TOPUP. (3) refusalCode only when status = REFUSEE. (4) Never the PAN, CVV or OTP.",
+  "$comment": "EXCHANGE: issuer (topic, durable). ROUTING KEY: card.operation.recorded. PRODUCER: issuer-service, module authorization (Team C, P5), through its outbox_events table, in the same DB transaction as the decision or the ledger entry. CONSUMER: card-service (Team C, P6), queue card-service.card.operation.recorded: fills card_transactions, shown in the cardholder app. WHY THIS EVENT EXISTS: transaction.status.changed comes from the acquirer, which only knows the masked PAN, so card-service could not tell which card a payment belongs to. The issuer knows the cardId. RULES NOT EXPRESSIBLE IN JSON SCHEMA: (1) one event per decision (AUTORISEE / REFUSEE), reversal, refund and top-up, and per release of reserved money (CFL-159): a payment never captured in time is sent as REVERSAL / ANNULEE with its whole amount; a partial capture as REVERSAL / ANNULEE with the amount NOT captured (the payment itself stays AUTORISEE). No event for the captured amount: the payment is already in the history and the available amount does not change. (2) (operationId, type) is unique: operationId = transactionId for AUTHORIZATION and REVERSAL, refund_id for REFUND, topups.id for TOPUP. (3) refusalCode only when status = REFUSEE. (4) Never the PAN, CVV or OTP.",
   "description": "An operation was recorded on a card at the issuing bank.",
   "type": "object",
   "additionalProperties": false,
@@ -18,7 +18,7 @@
     "cardId": { "$ref": "#/$defs/uuid", "description": "card_db.cards.id." },
     "status": {
       "enum": ["AUTORISEE", "REFUSEE", "ANNULEE", "REMBOURSEE", "CREDITEE"],
-      "description": "AUTHORIZATION → AUTORISEE or REFUSEE. REVERSAL → ANNULEE. REFUND → REMBOURSEE. TOPUP → CREDITEE."
+      "description": "AUTHORIZATION → AUTORISEE or REFUSEE. REVERSAL → ANNULEE (cancelled, or reserved money released: rule 1). REFUND → REMBOURSEE. TOPUP → CREDITEE."
     },
     "refusalCode": {
       "enum": ["SOLDE_INSUFFISANT", "CARTE_BLOQUEE", "CARTE_EXPIREE", "PLAFOND_DEPASSE", "OTP_INVALIDE", "SUSPICION_FRAUDE", "BANQUE_INDISPONIBLE", "CARTE_INCONNUE", "CVV_INVALIDE"],
