@@ -86,6 +86,7 @@ Après la vérification du token, la Gateway compare le claim `roles` à la list
 |---|---|
 | `/api/admin/fault-mode/**` | ENSEIGNANT seul (un ADMIN est refusé) |
 | `/api/merchants/**`, `/api/terminals/**` | MERCHANT, ADMIN |
+| `/api/reconciliation/**` | ADMIN (CFL-118) |
 | `POST /api/cardholders`, `POST /api/cards`, `POST /api/issuer/accounts/**` | AGENT, ADMIN (CFL-60) |
 | tout autre chemin | tout utilisateur connecté : le service vérifie lui-même |
 
@@ -104,7 +105,7 @@ Les routes sont dans `application.yml`. C'est une **liste de chemins ouverts** :
 | `/api/acquirer/**`, `/api/terminal/**`, `/api/merchants/**`, `/api/terminals/**` | acquirer-service |
 | `/api/admin/fault-mode/**` | switch-service |
 | `/api/tokens` | fraud-service |
-| `/api/issuer/accounts/**`, `/prepaid/**`, `/otp/**`, `/cards/**` | issuer-service |
+| `/api/issuer/accounts/**`, `/prepaid/**`, `/otp/**`, `/cards/**`, `/api/reconciliation/**` | issuer-service |
 | `/api/cardholders/**`, `/api/cards/**`, `/api/operations/**` | card-service |
 
 **Jamais exposés**, car réservés aux appels entre services : `/internal/**`, `/api/switch/**`, `/api/fraud/**`,

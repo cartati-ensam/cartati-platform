@@ -28,6 +28,8 @@ public class RoleAccessRules {
             // Espace commerçant (CFL-105) ; l'ADMIN gère les commerçants et leurs terminaux
             rule("/api/merchants/**", "MERCHANT", "ADMIN"),
             rule("/api/terminals/**", "MERCHANT", "ADMIN"),
+            // Rapport d'écarts du back-office (CFL-118)
+            rule("/api/reconciliation/**", "ADMIN"),
             // Agence : un porteur ne crée ni son dossier, ni sa carte, ni son compte, et ne se crédite pas.
             // Chemins exacts pour les cartes : POST /api/cards/{id}/block reste ouvert au porteur.
             rule(HttpMethod.POST, "/api/cardholders", "AGENT", "ADMIN"),

@@ -44,7 +44,7 @@ spring:
         - id: issuer-service                        # pas /api/issuer/** : voir ci-dessus
           uri: lb://issuer-service
           predicates:
-            - Path=/api/issuer/accounts/**,/api/issuer/prepaid/**,/api/issuer/otp/**,/api/issuer/cards/**
+            - Path=/api/issuer/accounts/**,/api/issuer/prepaid/**,/api/issuer/otp/**,/api/issuer/cards/**,/api/reconciliation/**
         - id: card-service
           uri: lb://card-service
           predicates:
