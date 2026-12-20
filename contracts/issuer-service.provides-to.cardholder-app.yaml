@@ -17,7 +17,8 @@
 #  (INSUFFICIENT_FUNDS, MAX_BALANCE_EXCEEDED, ACCOUNT_CLOSED): common.yaml allows a
 #  code specific to one service. An invalid field (amountMinor < 1...) is 400 VALIDATION_ERROR.
 #
-#  STATUS: 0.3.0 (Sprint 3) adds getReconciliationReport (CFL-118), to approve by P7 Mouad and P6 Soufiane.
+#  STATUS: 0.4.0 (Sprint 3) adds refusalReason to Discrepancy (CFL-160), to approve by P7 Mouad and P6 Soufiane.
+#  0.3.0 (Sprint 3) adds getReconciliationReport (CFL-118), to approve by P7 Mouad and P6 Soufiane.
 #  Sprint 2 version (0.2.0: 0.1.0 + depositCash and getCardUsage, CFL-156). Approved state = tag contracts-sprint-2.
 #  To approve by P5 Btissam (provider) and P6 Soufiane (consumer).
 # =============================================================================
@@ -26,7 +27,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to cardholder-app
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Provider: issuer-service, modules authorization (Team C, P5) and reconciliation (Team C, P7).
     Consumer: cardholder-app (Team C, P6), through the gateway (routes /api/issuer/accounts/**,
@@ -258,7 +259,7 @@ paths:
         The file of a day is ready at 00:05 UTC the next day: a day not reconciled yet
         is 404 NOT_FOUND. Read only.
       x-sprint: 3
-      x-tickets: [CFL-118]
+      x-tickets: [CFL-118, CFL-160]
       parameters:
         - name: date
           in: path
@@ -452,4 +453,11 @@ components:
           allOf:
             - $ref: './common/common.yaml#/components/schemas/AmountMinor'
           description: Amount known by the issuer. Absent for MISSING_AT_ISSUER.
+        refusalReason:
+          type: string
+          enum: [UNKNOWN_PAYMENT, NOT_APPROVED, REVERSED, RELEASED, ABOVE_AUTHORIZED_AMOUNT, OTHER_CURRENCY, OTHER_AMOUNT]
+          description: |
+            Why the issuer did not debit this CAPTURE line of the clearing file (CFL-160).
+            RELEASED: captured after the reservation expired. OTHER_AMOUNT: already debited
+            with another amount. Absent when the difference has another cause.
         status: { type: string, enum: [OPEN, RESOLVED] }
