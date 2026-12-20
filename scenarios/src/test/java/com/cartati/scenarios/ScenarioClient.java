@@ -233,11 +233,19 @@ public class ScenarioClient {
     }
 
     public MerchantTerminal createMerchantAndTerminal() {
+        return createMerchantAndTerminal(null);
+    }
+
+    public MerchantTerminal createMerchantAndTerminal(UUID ownerUserId) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
+        Map<String, Object> merchantBody = new LinkedHashMap<>();
+        merchantBody.put("name", "Shop-" + suffix);
+        merchantBody.put("legalId", "RC-" + suffix);
+        if (ownerUserId != null) {
+            merchantBody.put("ownerUserId", ownerUserId.toString());
+        }
         Response merchantRes = authed(adminJwt())
-                .body(Map.of(
-                        "name", "Shop-" + suffix,
-                        "legalId", "RC-" + suffix))
+                .body(merchantBody)
                 .when()
                 .post("/api/merchants")
                 .then()
@@ -370,6 +378,37 @@ public class ScenarioClient {
                 .queryParam("transactionId", transactionId.toString())
                 .when()
                 .get("/api/admin/fault-mode/journal");
+    }
+
+    public Response capturePayment(String jwt, UUID transactionId) {
+        return authed(jwt)
+                .when()
+                .post("/api/acquirer/payments/{transactionId}/capture", transactionId);
+    }
+
+    public Response cancelPayment(String jwt, UUID transactionId) {
+        return authed(jwt)
+                .when()
+                .post("/api/acquirer/payments/{transactionId}/cancel", transactionId);
+    }
+
+    public Response refundPayment(
+            String merchantJwt, UUID transactionId, UUID refundId, long amountMinor, String reason) {
+        return authed(merchantJwt)
+                .body(Map.of(
+                        "refundId", refundId.toString(),
+                        "transactionId", transactionId.toString(),
+                        "amountMinor", amountMinor,
+                        "currency", "MAD",
+                        "reason", reason))
+                .when()
+                .post("/api/merchants/transactions/{transactionId}/refund", transactionId);
+    }
+
+    public Response getMerchantTransaction(String merchantJwt, UUID merchantId, UUID transactionId) {
+        return authed(merchantJwt)
+                .when()
+                .get("/api/merchants/{merchantId}/transactions/{transactionId}", merchantId, transactionId);
     }
 
     private RequestSpecification authed(String jwt) {
