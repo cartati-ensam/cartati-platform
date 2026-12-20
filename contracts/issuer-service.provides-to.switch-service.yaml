@@ -43,7 +43,11 @@
 #    - virtual card expiring during an authorization (CFL-129): see authorize.
 #    - refund: idempotent on refundId, never more than the payment (CFL-110).
 #
-#  STATUS: Sprint 2 version (0.3.0). Approved state = tag contracts-sprint-2.2.
+#  SPRINT 3
+#    - captured payment debited from the clearing file, payment never captured
+#      released (CFL-159): no new call for the switch, see each operation.
+#
+#  STATUS: Sprint 3 version (0.4.0). Approved state = next contracts tag.
 #  The issuer also publishes card.operation.recorded through its outbox after
 #  each decision/ledger movement; that event is defined separately under
 #  contracts/events and is not an HTTP response.
@@ -53,7 +57,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to switch-service
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Provider: issuer-service (Team C). Consumer: switch-service (Team B).
     The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
@@ -136,12 +140,17 @@ paths:
           GET then returns ANNULEE.
         - An authorization approved, then reversed, then sent again with the same
           data returns the stored status ANNULEE, not REFUSEE. Other data: 409.
+        - CFL-159: an approved payment only reserves its amount; the account is
+          debited when the issuer reads its capture in the clearing file. Not
+          captured after the hold delay of the issuer (7 days by default) → the
+          money is released and the payment becomes ANNULEE: GET and an identical
+          retry then return ANNULEE. A captured payment stays AUTORISEE here.
         - A REFUSEE + BANQUE_INDISPONIBLE decided by the issuer (card-service
           unavailable or account busy) IS stored: the same transactionId returns
           it again. A new attempt needs a new transactionId.
       x-timeout-ms: 3000
       x-sprint: 1
-      x-tickets: [CFL-74, CFL-89, CFL-122, CFL-129]
+      x-tickets: [CFL-74, CFL-89, CFL-122, CFL-129, CFL-159]
       x-issuer-response-budget-ms: 2000
       x-card-check-response-budget-ms: 500
       requestBody:
@@ -188,16 +197,18 @@ paths:
         Sprint 2 (CFL-88): the answer is always 200 with status ANNULEE:
         - authorization found AUTORISEE → hold released, ledger REVERSAL, event
           card.operation.recorded (REVERSAL / ANNULEE);
-        - authorization REFUSEE or already ANNULEE → nothing moves;
-        - authorization already refunded, even in part → nothing moves (a captured
-          payment cannot be reversed; the switch refuses it before calling);
+        - authorization REFUSEE or already ANNULEE, also because its reservation
+          was released (CFL-159) → nothing moves, no second event;
+        - authorization already captured (CFL-159) or refunded, even in part →
+          nothing moves (a captured payment cannot be reversed; the switch refuses
+          it before calling). GET still returns AUTORISEE;
         - no authorization yet → a "reversed" marker is stored for this
           transactionId; a later authorization with it is answered REFUSEE +
           BANQUE_INDISPONIBLE and debits nothing.
         The switch retries until it gets a 200 (CFL-86).
       x-timeout-ms: 3000
       x-sprint: 2
-      x-tickets: [CFL-86, CFL-88]
+      x-tickets: [CFL-86, CFL-88, CFL-159]
       x-issuer-response-budget-ms: 2000
       parameters:
         - name: transactionId
@@ -262,11 +273,14 @@ paths:
         refundId with different transaction, amount or currency data returns 409.
 
         Payment status: only a CAPTUREE payment can be refunded (common.yaml).
-        The merchant module checks it before this call. The issuer is not told
-        about the capture, so in its own database the payment is still AUTORISEE:
-        that is the status it requires. Any other status is a 409.
+        The merchant module checks it before this call. The issuer learns about the
+        capture later, from the clearing file, and the payment stays AUTORISEE in
+        its own database: that is the status it requires, before and after the
+        debit (CFL-159). Any other status is a 409, also for a payment released
+        because it was never captured in time.
 
-        Amount: the issuer also refuses a total of refunds above the payment.
+        Amount: the issuer also refuses a total of refunds above the payment, or
+        above the captured amount once the capture is debited (CFL-159).
 
         Retry: only a credited refund is stored. REFUSEE + BANQUE_INDISPONIBLE
         (account busy) is NOT stored and credits nothing: send the SAME refundId
@@ -274,7 +288,7 @@ paths:
         A refund is never reversed.
       x-timeout-ms: 3000
       x-sprint: 2
-      x-tickets: [CFL-110]
+      x-tickets: [CFL-110, CFL-159]
       x-issuer-response-budget-ms: 2000
       requestBody:
         required: true
@@ -305,7 +319,8 @@ paths:
             Nothing is credited. Problem.code is one of:
             - IDEMPOTENCY_CONFLICT: known refundId with another transaction, amount or currency;
             - INVALID_STATUS_TRANSITION: the payment is not AUTORISEE at the issuer;
-            - REFUND_EXCEEDS_PAYMENT: the total refunded would exceed the payment;
+            - REFUND_EXCEEDS_PAYMENT: the total refunded would exceed the payment, or its
+              captured amount once debited (CFL-159);
             - ACCOUNT_CLOSED: the account of the payment is closed.
           content:
             application/problem+json:

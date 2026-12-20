@@ -151,6 +151,7 @@ services:
       OTP_ENCRYPTION_KEY: ${OTP_ENCRYPTION_KEY:?set OTP_ENCRYPTION_KEY in .env}   # AES key, code shown in the app (CFL-84)
       # Shared secret sent to switch-service to download the clearing file (module reconciliation). Same value as switch-service.
       CLEARING_ACCESS_TOKEN: ${CLEARING_ACCESS_TOKEN:?set CLEARING_ACCESS_TOKEN in .env}
+      ISSUER_HOLD_EXPIRY: ${ISSUER_HOLD_EXPIRY:-7d}   # payment never captured: its money is released after this time (CFL-159)
     depends_on: *needs-db-and-rabbit
 
   card-service:   # P6 Soufiane. Kept apart on purpose: it isolates the card numbers
