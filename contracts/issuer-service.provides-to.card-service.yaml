@@ -19,15 +19,16 @@
 #  SECURITY: internal (/internal/** is not routed by the gateway); only card-service
 #  calls it, through Eureka (lb://issuer-service).
 #
-#  STATUS: Sprint 2 version (0.1.0, first version). PROPOSAL from P6 Soufiane, to
-#  approve by P5 Btissam. Approved state = tag contracts-sprint-2.
+#  STATUS: 0.1.1 (CFL-123): proposed by P6 Soufiane, implemented and approved by
+#  P5 Btissam. 0.1.1 only names the error codes and the idempotency rule: no
+#  field changes. Approved state = next contracts tag.
 # =============================================================================
 
 openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to card-service (close a prepaid account)
-  version: 0.1.0
+  version: 0.1.1
   description: |
     Provider: issuer-service, module authorization (Team C, P5). Consumer: card-service (Team C, P6).
     Internal: not exposed through the gateway.
@@ -47,7 +48,12 @@ paths:
         card-service shows it to the agent, who retries later.
         targetAccountId present → the balance is moved to that current account (same
         owner). Absent → paid out in cash at the counter (ledger entry only).
-        Idempotent: closing a CLOSED account returns the first answer again.
+        Idempotent: closing a CLOSED account returns the first answer again, whatever
+        targetAccountId is sent the second time; nothing is paid out twice, also when
+        two calls arrive at the same moment.
+        The balance may be 0 (empty card): 200 with paidOutMinor 0.
+        Once this answered 200, the issuer refuses every payment on the account
+        (REFUSEE + CARTE_BLOQUEE), even before card-service closes the card.
         Timeout for card-service: 2000 ms, then it answers 503 to the agent and does
         NOT close the card.
       x-timeout-ms: 2000
@@ -75,17 +81,23 @@ paths:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '404':
-          description: Unknown account (or unknown targetAccountId)
+          description: NOT_FOUND, unknown account (or unknown targetAccountId)
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '409':
-          description: HOLD_PENDING (a payment is not captured yet)
+          description: |
+            HOLD_PENDING: a payment is not captured yet, retry later.
+            ACCOUNT_CLOSED: closed some other way (should never happen).
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
         '422':
-          description: ACCOUNT_NOT_PREPAID, or targetAccountId not owned by the same holder
+          description: |
+            ACCOUNT_NOT_PREPAID: a CHECKING account.
+            TARGET_NOT_SAME_OWNER: targetAccountId belongs to another holder.
+            TARGET_NOT_ALLOWED: targetAccountId is the account itself, not a CHECKING
+            account, CLOSED, or in another currency.
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }

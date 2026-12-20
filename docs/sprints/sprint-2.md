@@ -36,7 +36,7 @@ Contracts: tag `contracts-sprint-2`, then `contracts-sprint-2.1` (CFL-128: `sing
 | | CFL-122, CFL-129 | no new endpoint: rules inside `authorize` | issuer-service.provides-to.switch-service · `authorize` |
 | | CFL-121 | exposes `POST /api/issuer/prepaid/{cardId}/topup` | issuer-service.provides-to.cardholder-app · `topUpPrepaid` |
 | | CFL-120 (with P6) | exposes `POST /api/issuer/accounts` (open a PREPAID account) | issuer-service.provides-to.cardholder-app · `openAccount` |
-| | CFL-123 (with P6) | exposes `POST /internal/v1/accounts/{accountId}/close` (proposal) | issuer-service.provides-to.card-service · `closeAccount` |
+| | CFL-123 (with P6) | exposes `POST /internal/v1/accounts/{accountId}/close` | issuer-service.provides-to.card-service · `closeAccount` |
 | | CFL-156 | exposes `POST /api/issuer/accounts/{accountId}/deposits` and `GET /api/issuer/cards/{cardId}/usage` | issuer-service.provides-to.cardholder-app · `depositCash`, `getCardUsage` |
 | | all | publishes `card.operation.recorded` (REVERSAL, TOPUP), consumes `card.status.changed` | events/ |
 | **P6 Soufiane** (card-service + app) | CFL-120 | exposes `POST /api/cards` with `productType: PREPAID` on an account from `openAccount` | Swagger of card-service |
