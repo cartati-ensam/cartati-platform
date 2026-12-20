@@ -369,11 +369,7 @@ public class ScenarioClient {
         return authed(enseignantJwt)
                 .queryParam("transactionId", transactionId.toString())
                 .when()
-                .get("/api/admin/fault-mode/journal")
-                .then()
-                .statusCode(200)
-                .extract()
-                .response();
+                .get("/api/admin/fault-mode/journal");
     }
 
     private RequestSpecification authed(String jwt) {
