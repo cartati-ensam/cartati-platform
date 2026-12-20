@@ -48,7 +48,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — fraud-service provides to switch-service
-  version: 0.2.1
+  version: 0.2.2
   description: |
     Provider: fraud-service, modules detection and token (Team B, P4). Consumer: switch-service,
     module routing (Team B, P3).
@@ -215,9 +215,12 @@ components:
           enum: [ALLOW, DENY]
         reason:
           type: string
-          enum: [NO_RULE_MATCH, FREQUENCY_EXCEEDED, AMOUNT_UNUSUAL, COUNTRY_MISMATCH]
+          enum: [ NO_RULE_MATCH, FREQUENCY_EXCEEDED, AMOUNT_UNUSUAL, COUNTRY_MISMATCH,
+                  CUMULATIVE_AMOUNT_EXCEEDED, RISK_SCORE_HIGH ]
           description: |
             NO_RULE_MATCH when ALLOW, otherwise the rule that fired.
+            CUMULATIVE_AMOUNT_EXCEEDED: total spent by the card over a window above its limit (CFL-99).
+            RISK_SCORE_HIGH: combined risk score at or above the threshold (CFL-99).
             When DENY, the switch answers the acquirer with refusalCode
             SUSPICION_FRAUDE; the detail stays in the switch journal.
 
@@ -228,7 +231,7 @@ components:
         code: { type: string, minLength: 1 }
         ruleType:
           type: string
-          enum: [FREQUENCY, AMOUNT, COUNTRY]
+          enum: [ FREQUENCY, AMOUNT, COUNTRY, CUMULATIVE, SCORE ]
         params:
           type: object
           additionalProperties: true
