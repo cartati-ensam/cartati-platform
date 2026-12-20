@@ -46,8 +46,11 @@
 #  SPRINT 3
 #    - captured payment debited from the clearing file, payment never captured
 #      released (CFL-159): no new call for the switch, see each operation.
+#    - refund on an expired virtual card, or on a closed prepaid account (CFL-130):
+#      see refund. Same request and answers, one more case answered 200.
 #
-#  STATUS: Sprint 3 version (0.4.0). Approved state = next contracts tag.
+#  STATUS: Sprint 3 version (0.4.1). 0.4.0 = tag contracts-sprint-3; 0.4.1 only
+#  documents CFL-130, no field changes. Approved state = next contracts tag.
 #  The issuer also publishes card.operation.recorded through its outbox after
 #  each decision/ledger movement; that event is defined separately under
 #  contracts/events and is not an HTTP response.
@@ -57,7 +60,7 @@ openapi: 3.0.3
 
 info:
   title: CARTATI — issuer-service provides to switch-service
-  version: 0.4.0
+  version: 0.4.1
   description: |
     Provider: issuer-service (Team C). Consumer: switch-service (Team B).
     The issuer must answer in under 2 seconds. The switch waits at most 3 seconds;
@@ -282,13 +285,24 @@ paths:
         Amount: the issuer also refuses a total of refunds above the payment, or
         above the captured amount once the capture is debited (CFL-159).
 
+        Where the money goes (CFL-130): to the account the payment was made from,
+        whatever the state of the CARD. A virtual card has no account of its own: it
+        pays from the account of its parent card, so a refund on an expired or closed
+        virtual card goes back there. If that account was closed since (a prepaid
+        account, CFL-123):
+        - its balance was moved to a current account of the same holder → the refund
+          is credited to that current account (200 REMBOURSEE);
+        - its balance was paid out in cash, or that current account is closed too →
+          409 ACCOUNT_CLOSED, nothing is credited; the merchant must give the money
+          back another way.
+
         Retry: only a credited refund is stored. REFUSEE + BANQUE_INDISPONIBLE
         (account busy) is NOT stored and credits nothing: send the SAME refundId
         again. After a timeout, also send the same refundId again, never a new one.
         A refund is never reversed.
       x-timeout-ms: 3000
       x-sprint: 2
-      x-tickets: [CFL-110, CFL-159]
+      x-tickets: [CFL-110, CFL-159, CFL-130]
       x-issuer-response-budget-ms: 2000
       requestBody:
         required: true
@@ -321,7 +335,8 @@ paths:
             - INVALID_STATUS_TRANSITION: the payment is not AUTORISEE at the issuer;
             - REFUND_EXCEEDS_PAYMENT: the total refunded would exceed the payment, or its
               captured amount once debited (CFL-159);
-            - ACCOUNT_CLOSED: the account of the payment is closed.
+            - ACCOUNT_CLOSED: the account of the payment is closed and its balance was not
+              moved to an open current account (CFL-130).
           content:
             application/problem+json:
               schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
