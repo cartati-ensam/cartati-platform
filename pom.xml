@@ -24,6 +24,15 @@
         <module>services/user-service</module>
     </modules>
 
+    <profiles>
+        <profile>
+            <id>scenarios</id>
+            <modules>
+                <module>scenarios</module>
+            </modules>
+        </profile>
+    </profiles>
+
     <properties>
         <java.version>21</java.version>
         <!-- 1.19.8 (Boot 3.3.5 default) cannot talk to Docker 29 on GitHub runners -->
