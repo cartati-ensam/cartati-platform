@@ -10,3 +10,11 @@ scrape_configs:
     relabel_configs:
       - source_labels: [__meta_eureka_app_name]
         target_label: application
+
+  # Eureka does not register itself (register-with-eureka: false), so it is listed by hand (CFL-55).
+  - job_name: discovery-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["discovery-service:8761"]
+        labels:
+          application: DISCOVERY-SERVICE

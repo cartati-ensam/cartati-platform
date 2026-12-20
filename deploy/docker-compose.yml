@@ -24,6 +24,9 @@ x-service: &service
 x-env: &env
   EUREKA_URL: http://discovery-service:8761/eureka
   ZIPKIN_URL: http://zipkin:9411/api/v2/spans
+  # Latency buckets of every HTTP endpoint, for the p95 of the Grafana "Services" dashboard (CFL-55).
+  # = management.metrics.distribution.percentiles-histogram[http.server.requests]=true
+  MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS: "true"
 
 x-rabbit-env: &rabbit-env
   SPRING_RABBITMQ_HOST: rabbitmq
@@ -98,6 +101,7 @@ services:
       DB_HOST: postgres
       DB_USERNAME: acquirer
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
+      SWITCH_URL: http://switch-service:8084   # without it the acquirer calls its default localhost:9001: every payment stays EN_ATTENTE
     depends_on: *needs-db-and-rabbit
 
   # ---- Team B: the interbank switch -----------------------------------------------------------------
@@ -112,6 +116,7 @@ services:
       DB_USERNAME: switch
       DB_PASSWORD: ${SERVICE_DB_PASSWORD}
       PAN_HASH_KEY: ${PAN_HASH_KEY:?set PAN_HASH_KEY in .env}   # HMAC key of panHash sent to fraud-service
+      FRAUD_SERVICE_URL: http://fraud-service:8089   # without it the switch calls localhost:8089 and refuses every payment
       # Shared secret checked on GET /api/clearing/files/{date} (module clearing). Same value as issuer-service.
       CLEARING_ACCESS_TOKEN: ${CLEARING_ACCESS_TOKEN:?set CLEARING_ACCESS_TOKEN in .env}
     depends_on: *needs-db-and-rabbit

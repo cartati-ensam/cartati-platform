@@ -15,7 +15,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus   # prometheus: scraped by observability/prometheus (CFL-55)
   endpoint:
     health:
       # /actuator/health/liveness et /readiness, utilisés par le health check Docker

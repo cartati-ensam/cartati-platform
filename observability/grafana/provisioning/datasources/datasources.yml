@@ -1,9 +1,25 @@
 apiVersion: 1
 datasources:
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     url: http://prometheus:9090
     isDefault: true
   - name: Zipkin
+    uid: zipkin
     type: zipkin
     url: http://zipkin:9411
+  # Payments dashboard (CFL-55): the switch journal, where every payment passes. Read-only role
+  # grafana_reader (deploy/postgres/grafana-reader.sh), masked card numbers only.
+  - name: Switch journal
+    uid: switch-journal
+    type: grafana-postgresql-datasource
+    url: postgres:5432
+    user: grafana_reader
+    jsonData:
+      database: switch_db
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD
