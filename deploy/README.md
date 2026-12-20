@@ -108,6 +108,26 @@ The same id appears in the logs as `txn=<transactionId>`:
 A service that is missing from the trace has not applied the tracing rule yet
 (`docs/conventions.md`, "Tracing").
 
+### Dashboards (Prometheus + Grafana, CFL-55)
+
+Start them with `docker compose --env-file .env --profile observability up -d`, then open
+http://localhost:3000 (`admin` / `GRAFANA_ADMIN_PASSWORD`), menu **Dashboards**, folder **CARTATI**:
+
+| Dashboard | Source | Shows |
+|---|---|---|
+| CARTATI — Paiements | the switch journal (`switch_db`), where every payment passes | number of payments, acceptance rate, refusals by code, payments waiting (EN_ATTENTE, OTP), amount accepted, switch latency p50/p95, automatic reversals, fraud refusals, the last 20 payments (masked card number only) |
+| CARTATI — Services | Prometheus (Micrometer, `/actuator/prometheus` of the 8 services) | UP/DOWN per service, requests/s, 5xx errors, latency p95 per service and along the payment path (acquirer 5 s, switch 3 s, issuer 2 s), heap memory, active DB connections |
+
+- The dashboards are files in `observability/grafana/dashboards/`: Grafana loads them at startup. A change made
+  in the Grafana UI is lost at the next restart unless you export the JSON into that folder.
+- Grafana reads `switch_db` with the role **`grafana_reader`**: SELECT only, no other database
+  (`postgres/grafana-reader.sh`). Its password is `GRAFANA_DB_PASSWORD` in `.env`.
+- The role is created automatically on a **new** volume. On a volume created before CFL-55, run once:
+  `docker compose --env-file .env exec postgres bash /docker-entrypoint-initdb.d/20-grafana-reader.sh`
+  (in Git Bash, put `MSYS_NO_PATHCONV=1 ` before the command).
+- A refused payment is HTTP 200 + `REFUSEE`: refusals are counted on the Paiements dashboard, not as errors.
+- Prometheus targets: http://localhost:9090/targets. Every service must be `UP`.
+
 ## 4. Day to day
 
 | Need | Command (from `deploy/`) |
