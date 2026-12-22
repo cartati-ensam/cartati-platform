@@ -34,7 +34,6 @@ import org.junit.jupiter.api.TestInstance;
 class PaymentDecisionScenarioTest {
 
     private static final Duration MERCHANT_WAIT = Duration.ofSeconds(12);
-    private static final int MAX_CARD_CHECK_RETRIES = 3;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private ScenarioClient client;
@@ -43,6 +42,7 @@ class PaymentDecisionScenarioTest {
 
     @BeforeAll
     void init() {
+        // ScenarioClient warms the payment chain once per run, so these tests never retry.
         client = new ScenarioClient();
         enseignant = client.createUserAndLogin("ENSEIGNANT", "Prof", "Decision");
         client.resetFaultMode(enseignant.jwt());
@@ -70,11 +70,6 @@ class PaymentDecisionScenarioTest {
 
         PaymentPayload payload = PaymentPayload.of(f.terminal(), f.customer().card(), amountMinor);
         Response res = pay(f, payload);
-        if (isSlowCardCheckRefusal(res)) {
-            Thread.sleep(1_000);
-            payload = payload.withFreshTransaction();
-            res = pay(f, payload);
-        }
 
         assertThat(res.statusCode()).isEqualTo(201);
         assertThat(res.jsonPath().getString("status")).isEqualTo("AUTORISEE");
@@ -161,7 +156,7 @@ class PaymentDecisionScenarioTest {
     }
 
     @Test
-    void refusSuspicionFraudeApresDeuxPaiementsAvecLaMememeCarte() throws Exception {
+    void refusSuspicionFraudeApresDeuxPaiementsAvecLaMemeCarte() throws Exception {
         Fixture f = newFixture(50_000L, 50_000L);
 
         originalFrequencyRule = client.getFraudRule("FREQUENCY_DEFAULT");
@@ -205,34 +200,17 @@ class PaymentDecisionScenarioTest {
     private void payAndAssertRefusal(Fixture f, PaymentPayload payload, String expectedCode) throws Exception {
         AccountSnapshot before = client.getAccount(f.customer().porteur().jwt(), f.customer().accountId());
 
-        PaymentPayload effective = payload;
-        Response res = pay(f, effective);
-        for (int attempt = 0;
-                attempt < MAX_CARD_CHECK_RETRIES
-                        && !"BANQUE_INDISPONIBLE".equals(expectedCode)
-                        && isSlowCardCheckRefusal(res);
-                attempt++) {
-            // A transient issuer -> card-service latency can exceed the 2 s authorization budget.
-            // Each attempt is already decided, so retry with a fresh transaction id.
-            Thread.sleep(1_000);
-            effective = payload.withFreshTransaction();
-            res = pay(f, effective);
-        }
+        Response res = pay(f, payload);
 
         assertRefusalResponse(res, expectedCode);
         assertNoMoneyMoved(
                 before, client.getAccount(f.customer().porteur().jwt(), f.customer().accountId()));
-        assertMerchantProjection(f, effective.transactionId(), "REFUSEE", effective.card().pan());
+        assertMerchantProjection(f, payload.transactionId(), "REFUSEE", payload.card().pan());
     }
 
     private Response pay(Fixture f, PaymentPayload payload) {
         return client.payWithOtpIfRequired(
                 client.adminJwt(), f.customer().porteur().jwt(), payload);
-    }
-
-    private static boolean isSlowCardCheckRefusal(Response res) {
-        return res.statusCode() == 201
-                && "BANQUE_INDISPONIBLE".equals(res.jsonPath().getString("refusalCode"));
     }
 
     private static void assertRefusalResponse(Response res, String expectedCode) {

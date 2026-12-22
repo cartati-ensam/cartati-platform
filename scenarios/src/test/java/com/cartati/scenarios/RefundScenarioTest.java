@@ -129,8 +129,9 @@ class RefundScenarioTest {
         AccountSnapshot afterRefusedRefund = client.getAccount(customer.porteur().jwt(), customer.accountId());
         assertThat(afterRefusedRefund.balanceMinor()).isEqualTo(before.balanceMinor());
 
-        // Cancel before capture -> 200 ANNULEE and hold released
-        Response cancelRes = client.cancelPayment(client.adminJwt(), txId);
+        // Cancel before capture -> 200 ANNULEE and hold released. Only the merchant that owns the payment
+        // may cancel it (CFL-108 ownership check): an ADMIN gets 403.
+        Response cancelRes = client.cancelPayment(merchantUser.jwt(), txId);
         assertThat(cancelRes.statusCode()).isEqualTo(200);
         assertThat(cancelRes.jsonPath().getString("status")).isEqualTo("ANNULEE");
 

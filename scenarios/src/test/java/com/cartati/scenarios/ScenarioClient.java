@@ -49,6 +49,38 @@ public class ScenarioClient {
         this.fraudUrl = resolve("scenario.fraudUrl", "SCENARIO_FRAUD_URL", dotEnv, "http://localhost:8089");
         this.clearingToken = resolve("scenario.clearingToken", "CLEARING_ACCESS_TOKEN", dotEnv, "");
         RestAssured.baseURI = this.baseUrl;
+        warmUpPaymentChainOnce();
+    }
+
+    private static final int WARM_UP_ATTEMPTS = 5;
+    private static boolean warmedUp;
+
+    /**
+     * The switch gives fraud-service 300 ms and refuses when it gets no answer (fail-closed), so the first
+     * payment after a deploy or a restart (cold JVMs) can come back BANQUE_INDISPONIBLE. One throwaway
+     * payment per test run, before any scenario, warms the whole chain: the scenarios themselves never
+     * retry, so a BANQUE_INDISPONIBLE inside a scenario is a real failure. Best effort: if the chain stays
+     * unavailable (e.g. a fault mode left on), the scenarios report it themselves.
+     */
+    private void warmUpPaymentChainOnce() {
+        synchronized (ScenarioClient.class) {
+            if (warmedUp) {
+                return;
+            }
+            warmedUp = true;
+        }
+        FundedCustomer customer = setupFundedPorteur(10_000L);
+        waitForCardSnapshot(customer.porteur().jwt(), customer.card().cardId(), Duration.ofSeconds(15));
+        UserSession merchant = createUserAndLogin("MERCHANT", "Warm", "Up");
+        MerchantTerminal terminal = createMerchantAndTerminal(merchant.userId());
+        for (int attempt = 1; attempt <= WARM_UP_ATTEMPTS; attempt++) {
+            Response res = payWithOtpIfRequired(
+                    adminJwt(), customer.porteur().jwt(), PaymentPayload.of(terminal, customer.card(), 100L));
+            if (!"BANQUE_INDISPONIBLE".equals(res.jsonPath().getString("refusalCode"))) {
+                return;
+            }
+            sleepMillis(1_000);
+        }
     }
 
     public String baseUrl() {
@@ -724,12 +756,6 @@ public class ScenarioClient {
 
         public PaymentPayload withAmount(long newAmountMinor) {
             return new PaymentPayload(idempotencyKey, transactionId, merchantId, terminalId, newAmountMinor, card, otp);
-        }
-
-        /** Fresh id when the first attempt was lost to a transient issuer/card-check latency. */
-        public PaymentPayload withFreshTransaction() {
-            UUID txId = UUID.randomUUID();
-            return new PaymentPayload("idem-" + txId, txId, merchantId, terminalId, amountMinor, card, null);
         }
     }
 }
