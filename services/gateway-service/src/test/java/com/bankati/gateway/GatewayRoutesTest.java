@@ -185,6 +185,16 @@ class GatewayRoutesTest {
                 .expectHeader().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN);
     }
 
+    @Test
+    void the_frontend_may_send_an_idempotency_key() {
+        // Carte virtuelle, recharge, ouverture de compte, dépôt : POST avec Idempotency-Key (app porteur)
+        preflight(FRONTEND, "POST", "authorization,content-type,idempotency-key")
+                .expectStatus().isOk()
+                .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, FRONTEND)
+                .expectHeader().value(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS,
+                        headers -> org.assertj.core.api.Assertions.assertThat(headers.toLowerCase()).contains("idempotency-key"));
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"x-user-id", "x-user-roles"})
     void the_client_cannot_ask_to_send_an_identity_header(String header) {

@@ -19,7 +19,9 @@ spring:
             # 4200 : ng serve · https://localhost : app Android (Capacitor 6) · capacitor:// : app iOS
             allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200,https://localhost,capacitor://localhost,http://localhost}
             allowed-methods: GET,POST,PUT,PATCH,DELETE
-            allowed-headers: Authorization,Content-Type,X-Correlation-Id
+            # Idempotency-Key : création de carte virtuelle, recharge prépayée, ouverture de compte, dépôt (app porteur).
+            # Sans lui dans la liste, le navigateur bloque ces requêtes avant même de les envoyer.
+            allowed-headers: Authorization,Content-Type,X-Correlation-Id,Idempotency-Key
             exposed-headers: X-Correlation-Id
             allow-credentials: false                # JWT dans Authorization, pas de cookie
             max-age: 3600
