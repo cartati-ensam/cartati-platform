@@ -13,17 +13,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Shared HTTP client for CARTATI end-to-end integration scenarios (CFL-94, CFL-95, CFL-112, CFL-119, CFL-136).
- * All calls go through the API Gateway (default http://localhost:8080), except the end-of-day clearing (CFL-119):
- * /api/clearing/** is not routed by the gateway, so it goes to switch-service directly (default
- * http://localhost:8084, published on 127.0.0.1 only) with the CLEARING_ACCESS_TOKEN of deploy/.env.
- * Never logs PAN, CVV, OTP or passwords.
+ * Shared HTTP client for CARTATI end-to-end integration scenarios (CFL-94, CFL-95, CFL-112, CFL-119, CFL-136,
+ * payment accept/refuse decisions). All calls go through the API Gateway (default http://localhost:8080),
+ * except the end-of-day clearing (CFL-119) and fraud-rule setup: /api/clearing/** and /api/fraud/** are not
+ * routed by the gateway, so they go directly to switch-service (default http://localhost:8084) and
+ * fraud-service (default http://localhost:8089), published on 127.0.0.1 only. Clearing uses
+ * CLEARING_ACCESS_TOKEN from deploy/.env. Never logs PAN, CVV, OTP or passwords.
  */
 public class ScenarioClient {
 
@@ -34,6 +36,7 @@ public class ScenarioClient {
     private final String adminPhone;
     private final String adminPassword;
     private final String switchUrl;
+    private final String fraudUrl;
     private final String clearingToken;
     private String adminJwt;
 
@@ -43,8 +46,41 @@ public class ScenarioClient {
         this.adminPhone = resolve("scenario.adminPhone", "ADMIN_PHONE", dotEnv, "0600000000");
         this.adminPassword = resolve("scenario.adminPassword", "ADMIN_PASSWORD", dotEnv, "change-me");
         this.switchUrl = resolve("scenario.switchUrl", "SCENARIO_SWITCH_URL", dotEnv, "http://localhost:8084");
+        this.fraudUrl = resolve("scenario.fraudUrl", "SCENARIO_FRAUD_URL", dotEnv, "http://localhost:8089");
         this.clearingToken = resolve("scenario.clearingToken", "CLEARING_ACCESS_TOKEN", dotEnv, "");
         RestAssured.baseURI = this.baseUrl;
+        warmUpPaymentChainOnce();
+    }
+
+    private static final int WARM_UP_ATTEMPTS = 5;
+    private static boolean warmedUp;
+
+    /**
+     * The switch gives fraud-service 300 ms and refuses when it gets no answer (fail-closed), so the first
+     * payment after a deploy or a restart (cold JVMs) can come back BANQUE_INDISPONIBLE. One throwaway
+     * payment per test run, before any scenario, warms the whole chain: the scenarios themselves never
+     * retry, so a BANQUE_INDISPONIBLE inside a scenario is a real failure. Best effort: if the chain stays
+     * unavailable (e.g. a fault mode left on), the scenarios report it themselves.
+     */
+    private void warmUpPaymentChainOnce() {
+        synchronized (ScenarioClient.class) {
+            if (warmedUp) {
+                return;
+            }
+            warmedUp = true;
+        }
+        FundedCustomer customer = setupFundedPorteur(10_000L);
+        waitForCardSnapshot(customer.porteur().jwt(), customer.card().cardId(), Duration.ofSeconds(15));
+        UserSession merchant = createUserAndLogin("MERCHANT", "Warm", "Up");
+        MerchantTerminal terminal = createMerchantAndTerminal(merchant.userId());
+        for (int attempt = 1; attempt <= WARM_UP_ATTEMPTS; attempt++) {
+            Response res = payWithOtpIfRequired(
+                    adminJwt(), customer.porteur().jwt(), PaymentPayload.of(terminal, customer.card(), 100L));
+            if (!"BANQUE_INDISPONIBLE".equals(res.jsonPath().getString("refusalCode"))) {
+                return;
+            }
+            sleepMillis(1_000);
+        }
     }
 
     public String baseUrl() {
@@ -222,18 +258,27 @@ public class ScenarioClient {
         int year = res.jsonPath().getInt("card.expiryYear") % 100;
         String expiry = String.format("%02d/%02d", month, year);
         return new CardCredentials(
+                UUID.fromString(res.jsonPath().getString("card.id")),
                 res.jsonPath().getString("pan"),
                 expiry,
                 res.jsonPath().getString("cvv"));
     }
 
     public FundedCustomer setupFundedPorteur(long initialBalanceMinor) {
+        return setupFundedPorteur(initialBalanceMinor, initialBalanceMinor);
+    }
+
+    /**
+     * The card maximum can be larger than the account balance: that is how the scenario gets a clean
+     * SOLDE_INSUFFISANT instead of a PLAFOND_DEPASSE from the virtual-card maximum.
+     */
+    public FundedCustomer setupFundedPorteur(long initialBalanceMinor, long cardMaxMinor) {
         UserSession porteur = createUserAndLogin("CLIENT", "Amira", "Test");
         UUID holderId = createCardholder(porteur.userId(), "Amira", "Test", porteur.phoneNumber());
         UUID accountId = openCheckingAccount(porteur.userId());
         deposit(accountId, initialBalanceMinor, "Depot scenario");
         UUID parentCardId = issueClassicCard(holderId, accountId);
-        CardCredentials card = createVirtualCard(porteur.jwt(), parentCardId, false, initialBalanceMinor);
+        CardCredentials card = createVirtualCard(porteur.jwt(), parentCardId, false, cardMaxMinor);
         // Allow RabbitMQ card.status.changed to sync the new virtual card into issuer_db.
         sleepMillis(350);
         return new FundedCustomer(porteur, holderId, accountId, parentCardId, card);
@@ -319,6 +364,24 @@ public class ScenarioClient {
             sleepMillis(300);
         }
         throw new IllegalStateException("No pending OTP found after retries");
+    }
+
+    /** card.status.changed is async: wait until issuer-service knows the new card before paying with it. */
+    public void waitForCardSnapshot(String porteurJwt, UUID cardId, Duration maxWait) {
+        Instant deadline = Instant.now().plus(maxWait);
+        do {
+            Response res = authed(porteurJwt)
+                    .when()
+                    .get("/api/issuer/cards/{cardId}/usage", cardId);
+            if (res.statusCode() == 200) {
+                return;
+            }
+            if (res.statusCode() != 404) {
+                res.then().statusCode(200);
+            }
+            sleepMillis(250);
+        } while (Instant.now().isBefore(deadline));
+        throw new IllegalStateException("Card snapshot " + cardId + " not visible in issuer-service");
     }
 
     public Response getPayment(String jwt, UUID transactionId) {
@@ -419,6 +482,109 @@ public class ScenarioClient {
                 .get("/api/merchants/{merchantId}/transactions/{transactionId}", merchantId, transactionId);
     }
 
+    public Response listMerchantTransactions(String merchantJwt, UUID merchantId) {
+        return authed(merchantJwt)
+                .when()
+                .get("/api/merchants/{merchantId}/transactions", merchantId);
+    }
+
+    /** Temporary block: the issuer asks card-service live, so the next payment is refused at once. */
+    public void blockCard(String porteurJwt, UUID cardId, String reason) {
+        authed(porteurJwt)
+                .body(reason == null ? Map.of() : Map.of("reason", reason))
+                .when()
+                .post("/api/cards/{cardId}/block", cardId)
+                .then()
+                .statusCode(200);
+    }
+
+    /** card-service publishes card.status.changed; wait for issuer-service to apply the new limits. */
+    public void changeCardLimits(String porteurJwt, UUID cardId, long dailyLimitMinor, long monthlyLimitMinor) {
+        authed(porteurJwt)
+                .body(Map.of(
+                        "dailyLimitMinor", dailyLimitMinor,
+                        "monthlyLimitMinor", monthlyLimitMinor))
+                .when()
+                .put("/api/cards/{cardId}/limits", cardId)
+                .then()
+                .statusCode(200);
+        sleepMillis(1500);
+    }
+
+    /** fraud-service is internal: the gateway deliberately does not route /api/fraud. */
+    public FraudRule getFraudRule(String code) {
+        Response res = fraudDirect()
+                .when()
+                .get("/api/fraud/rules")
+                .then()
+                .statusCode(200)
+                .extract()
+                .response();
+
+        List<Map<String, Object>> rules = res.jsonPath().getList("$");
+        return rules.stream()
+                .filter(rule -> code.equals(rule.get("code")))
+                .findFirst()
+                .map(rule -> new FraudRule(
+                        code,
+                        String.valueOf(rule.get("ruleType")),
+                        rule.get("params") instanceof Map<?, ?> params ? castParams(params) : Map.of(),
+                        rule.get("action") == null ? null : String.valueOf(rule.get("action")),
+                        Boolean.TRUE.equals(rule.get("enabled"))))
+                .orElseThrow(() -> new IllegalStateException("Fraud rule " + code + " not found"));
+    }
+
+    public void updateFraudRule(FraudRule rule) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", rule.code());
+        body.put("ruleType", rule.ruleType());
+        body.put("params", rule.params());
+        body.put("action", rule.action());
+        body.put("enabled", rule.enabled());
+        fraudDirect()
+                .body(body)
+                .when()
+                .put("/api/fraud/rules")
+                .then()
+                .statusCode(200);
+    }
+
+    /** A valid Luhn PAN under our virtual-card BIN, never issued by card-service. */
+    public static String unissuedPan() {
+        StringBuilder digits = new StringBuilder("497012");
+        for (int i = 0; i < 9; i++) {
+            digits.append(ThreadLocalRandom.current().nextInt(10));
+        }
+        int sum = 0;
+        boolean doubleDigit = true;
+        for (int i = digits.length() - 1; i >= 0; i--) {
+            int digit = digits.charAt(i) - '0';
+            if (doubleDigit) {
+                digit *= 2;
+                if (digit > 9) {
+                    digit -= 9;
+                }
+            }
+            sum += digit;
+            doubleDigit = !doubleDigit;
+        }
+        return digits.append((10 - sum % 10) % 10).toString();
+    }
+
+    /** Same masking as cartati-common PanMasking, for assertions that never expose a full PAN. */
+    public static String maskedPan(String pan) {
+        if (pan == null || pan.length() < 10) {
+            return "";
+        }
+        return pan.substring(0, 6) + "*".repeat(pan.length() - 10) + pan.substring(pan.length() - 4);
+    }
+
+    private static Map<String, Object> castParams(Map<?, ?> params) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        params.forEach((key, value) -> copy.put(String.valueOf(key), value));
+        return copy;
+    }
+
     /** True if the clearing file of {@code day} was already generated: there is one file per day, never regenerated. */
     public boolean clearingFileExists(LocalDate day) {
         return switchDirect().when().get("/api/clearing/files/{date}", day.toString()).statusCode() == 200;
@@ -453,6 +619,12 @@ public class ScenarioClient {
             sleepMillis(500);
         } while (Instant.now().isBefore(deadline));
         return latest;
+    }
+
+    private RequestSpecification fraudDirect() {
+        return given()
+                .baseUri(fraudUrl)
+                .contentType(ContentType.JSON);
     }
 
     /** switch-service without the gateway, with the clearing token (never logged). */
@@ -532,11 +704,19 @@ public class ScenarioClient {
     public record UserSession(UUID userId, String phoneNumber, String jwt) {
     }
 
-    public record CardCredentials(String pan, String expiry, String cvv) {
+    public record CardCredentials(UUID cardId, String pan, String expiry, String cvv) {
+        public CardCredentials(String pan, String expiry, String cvv) {
+            this(null, pan, expiry, cvv);
+        }
+
         @Override
         public String toString() {
             return "CardCredentials[expiry=" + expiry + "]";
         }
+    }
+
+    public record FraudRule(
+            String code, String ruleType, Map<String, Object> params, String action, boolean enabled) {
     }
 
     public record FundedCustomer(
