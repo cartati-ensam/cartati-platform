@@ -3,7 +3,9 @@
 # Run: docker compose --env-file .env up -d   (from deploy/). How-to: deploy/README.md
 #
 # 8 services (ADR-0004): discovery, gateway, user (platform) · acquirer (A) · switch, fraud (B) · issuer, card (C).
-# Ports: the gateway (8080) is the API entry for clients. Each team service is ALSO published on
+# Ports: the gateway (8080) is the API entry for clients, published on 127.0.0.1 like everything else:
+# Docker bypasses ufw, so on the VPS only the reverse proxy (deploy/vps/README.md, step 5) is public.
+# Each team service is ALSO published on
 # 127.0.0.1 only (this machine, not the network), for Swagger and the endpoints the gateway does not
 # expose; user-service is not published at all. The list of every port is in deploy/README.md.
 #
@@ -59,14 +61,14 @@ services:
   discovery-service:
     <<: *service
     image: ghcr.io/${GHCR_OWNER}/discovery-service:${TAG_DISCOVERY:-latest}
-    ports: ["8761:8761"]
+    ports: ["127.0.0.1:8761:8761"]
     environment:
       SPRING_PROFILES_ACTIVE: default
 
   gateway-service:
     <<: *service
     image: ghcr.io/${GHCR_OWNER}/gateway-service:${TAG_GATEWAY:-latest}
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     environment:
       <<: *env
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}   # same key in gateway and user-service (CFL-58)
