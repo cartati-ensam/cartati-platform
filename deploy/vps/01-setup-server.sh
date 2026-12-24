@@ -71,6 +71,12 @@ else
   sudo -u deploy git clone -q "$REPO" "$APP_DIR/platform"
 fi
 sudo -u deploy git -C "$APP_DIR/platform" log --oneline -1
+# The CI key's forced command (step 2). A copy, not a link: a later git pull does not change it by itself;
+# rerun this script to update it.
+if [ -f "$APP_DIR/platform/deploy/vps/deploy.sh" ]; then
+  install -m 755 -o root -g root "$APP_DIR/platform/deploy/vps/deploy.sh" "$APP_DIR/deploy.sh"
+  echo "installed $APP_DIR/deploy.sh"
+fi
 
 echo "== 6. secrets (.env)"
 if [ -f "$ENV_FILE" ]; then
