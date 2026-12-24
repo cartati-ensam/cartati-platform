@@ -15,7 +15,7 @@ Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HT
 | Step | What | Who | Status |
 |---|---|---|---|
 | 1 | Prepare the server: Docker, swap, `deploy` user, SSH keys, code, `.env`, firewall | DevOps lead | done 2026-12-24 |
-| 2 | Deploy script on the server | DevOps lead | to do |
+| 2 | Deploy script on the server | DevOps lead | done 2026-12-24 |
 | 3 | GitHub secrets and workflows (CD) | DevOps lead | to do |
 | 4 | First deployment and checks | DevOps lead | to do |
 | 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
@@ -58,7 +58,7 @@ What it does:
 4. Creates the `deploy` user (group `docker`), installs the CI key with
    `command="/opt/cartati/deploy.sh",restrict`: even if the private key leaked, it could only start a deployment,
    never open a shell. Adds your admin key to `ubuntu`.
-5. Clones `cartati-platform` into `/opt/cartati/platform`.
+5. Clones `cartati-platform` into `/opt/cartati/platform` and installs `deploy.sh` as `/opt/cartati/deploy.sh` (owner root).
 6. Creates `deploy/.env` with **new random secrets** (formats from `.env.example`). Read a value on the server with
    `sudo grep ^ADMIN_ /opt/cartati/platform/deploy/.env`.
 7. Firewall: only 22, 80 and 443 are open.
@@ -73,22 +73,36 @@ ssh -i ~/.ssh/cartati_vps ubuntu@<VPS_IP> "sudo bash -s" < deploy/vps/02-disable
 If you ever lock yourself out: OVHcloud control panel → VPS → KVM console (or rescue mode).
 
 > **Docker and the firewall.** Docker writes its own iptables rules: a port published as `"8080:8080"` is reachable
-> from the internet **even if ufw blocks it**. That is why `docker-compose.yml` publishes every port on `127.0.0.1`
-> only (gateway 8080 and Eureka 8761 included). The only public entry will be Caddy on 80/443 (step 5).
+> from the internet **even if ufw blocks it**. That is why `docker-compose.yml` and `docker-compose.infra.yml` publish every port
+> on `127.0.0.1` only (gateway, Eureka, PostgreSQL, RabbitMQ, Zipkin, Prometheus, Grafana included). The only public entry will be Caddy on 80/443 (step 5).
 
 ## Step 2: the deploy script
 
-`/opt/cartati/deploy.sh` (versioned as [`deploy.sh`](deploy.sh), copied by the setup script):
+[`deploy.sh`](deploy.sh), installed as `/opt/cartati/deploy.sh` by the setup script (rerun the setup script after
+changing it: the server keeps a copy, a `git pull` does not update it). It is the forced command of the CI key, so it
+accepts only three requests, from `$SSH_ORIGINAL_COMMAND` (or its arguments when run by hand):
 
-- runs as `deploy`, reads the requested service from `$SSH_ORIGINAL_COMMAND` (`deploy <service>` or `deploy all`)
-  and refuses anything that is not a known service name;
-- `git pull --ff-only` in `/opt/cartati/platform` (compose or init-script changes are deployed too);
-- `docker compose pull <service>` then `docker compose up -d <service>` (or the whole stack);
-- waits until every container is `healthy` (fails after 5 minutes and prints the logs of the unhealthy ones);
-- `docker image prune -f` to remove the old images.
+| Request | Effect |
+|---|---|
+| `deploy <service>` | pulls that service's new image, then `docker compose up -d` (recreates only what changed) |
+| `deploy all` | pulls every image, then `docker compose up -d` |
+| `status` | `docker compose ps` |
+
+Anything else (another word, a service that is not one of the 8, `;`, `$`...) is refused with exit code 2.
+A deployment also:
+
+- `git pull --ff-only` in `/opt/cartati/platform` first, so compose and init-script changes are deployed too;
+- waits until every container is running and `healthy`; after 5 minutes it fails and prints the last logs of the
+  containers that are not;
+- removes the old images (`docker image prune -f`);
+- takes a lock: two deployments a few seconds apart run one after the other.
+
+By hand on the server: `sudo -u deploy /opt/cartati/deploy.sh deploy all`. From your machine, with the CI key:
+`ssh -i ~/.ssh/cartati_ci_deploy deploy@<VPS_IP> status`.
 
 **Rollback:** set the tag of the broken service to the last good commit SHA in the server `.env`
 (e.g. `TAG_SWITCH=<sha>`; every image is also pushed as `:<sha>`), then run `deploy <service>` again.
+Set it back to `latest` once the fix is merged.
 
 ## Step 3: GitHub (continuous deployment)
 
