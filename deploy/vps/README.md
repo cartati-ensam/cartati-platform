@@ -1,0 +1,129 @@
+# Deploying the backend on the VPS
+
+The shared environment is one VPS (OVHcloud VPS-2: 4 vCores, 8 GB RAM, 75 GB NVMe, Ubuntu 26.04 LTS, Spain)
+running `deploy/docker-compose.yml` with the images built by each team's CI and stored in GHCR.
+
+```
+team repo: merge on main → CI tests → image pushed to GHCR (:latest and :<sha>)
+                                    └─ repository_dispatch "deploy" ──▶ cartati-platform: deploy.yml
+                                                                          └─ SSH (forced command) ──▶ VPS: /opt/cartati/deploy.sh
+                                                                                                        git pull, compose pull, up -d, wait healthy
+```
+
+Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HTTPS for them.
+
+| Step | What | Who | Status |
+|---|---|---|---|
+| 1 | Prepare the server: Docker, swap, `deploy` user, SSH keys, code, `.env`, firewall | DevOps lead | done 2026-12-24 |
+| 2 | Deploy script on the server | DevOps lead | to do |
+| 3 | GitHub secrets and workflows (CD) | DevOps lead | to do |
+| 4 | First deployment and checks | DevOps lead | to do |
+| 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
+
+## Server layout
+
+| Path | Content |
+|---|---|
+| `/opt/cartati/platform` | clone of `cartati-platform` (read-only, public repo), updated by `git pull` at each deploy |
+| `/opt/cartati/platform/deploy/.env` | the secrets of the server. Created once on the server, `600`, owner `deploy`. **Never** copied into Git or GitHub. |
+| `/opt/cartati/deploy.sh` | the deploy script (step 2), the only command the CI key may run |
+| `/home/deploy/.ssh/authorized_keys` | the CI public key, restricted to `deploy.sh` |
+
+Users: `ubuntu` (administration, sudo, SSH key only) and `deploy` (member of `docker`, no sudo, used by the CI).
+
+## Step 1: prepare the server
+
+Script: [`01-setup-server.sh`](01-setup-server.sh). It is idempotent: running it again changes nothing that is already done
+and **never** regenerates an existing `.env` (the card keys must never change once cards exist).
+
+On your machine, create two SSH keys (no passphrase for the CI one, it is used by GitHub Actions):
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/cartati_vps -C "cartati admin"           # your own access as ubuntu
+ssh-keygen -t ed25519 -f ~/.ssh/cartati_ci_deploy -N "" -C "cartati ci"   # GitHub Actions, user deploy
+```
+
+Copy the script to the server and run it as root with both public keys:
+
+```bash
+scp deploy/vps/01-setup-server.sh ubuntu@<VPS_IP>:/tmp/
+ssh ubuntu@<VPS_IP> "sudo CI_PUBKEY='$(cat ~/.ssh/cartati_ci_deploy.pub)' ADMIN_PUBKEY='$(cat ~/.ssh/cartati_vps.pub)' bash /tmp/01-setup-server.sh"
+```
+
+What it does:
+
+1. Updates Ubuntu, installs `git`, `ufw`, `openssl`, and Docker Engine + the compose plugin from Docker's repository.
+2. Rotates the container logs (10 MB × 3 files per container), so the disk never fills up.
+3. Adds 2 GB of swap (`vm.swappiness=10`): a safety net, the stack uses about 4 GB of the 8 GB.
+4. Creates the `deploy` user (group `docker`), installs the CI key with
+   `command="/opt/cartati/deploy.sh",restrict`: even if the private key leaked, it could only start a deployment,
+   never open a shell. Adds your admin key to `ubuntu`.
+5. Clones `cartati-platform` into `/opt/cartati/platform`.
+6. Creates `deploy/.env` with **new random secrets** (formats from `.env.example`). Read a value on the server with
+   `sudo grep ^ADMIN_ /opt/cartati/platform/deploy/.env`.
+7. Firewall: only 22, 80 and 443 are open.
+8. Checks that the server can pull the GHCR images.
+
+Then, **after checking that `ssh -i ~/.ssh/cartati_vps ubuntu@<VPS_IP>` works**, turn off SSH passwords:
+
+```bash
+ssh -i ~/.ssh/cartati_vps ubuntu@<VPS_IP> "sudo bash -s" < deploy/vps/02-disable-ssh-passwords.sh
+```
+
+If you ever lock yourself out: OVHcloud control panel → VPS → KVM console (or rescue mode).
+
+> **Docker and the firewall.** Docker writes its own iptables rules: a port published as `"8080:8080"` is reachable
+> from the internet **even if ufw blocks it**. That is why `docker-compose.yml` publishes every port on `127.0.0.1`
+> only (gateway 8080 and Eureka 8761 included). The only public entry will be Caddy on 80/443 (step 5).
+
+## Step 2: the deploy script
+
+`/opt/cartati/deploy.sh` (versioned as [`deploy.sh`](deploy.sh), copied by the setup script):
+
+- runs as `deploy`, reads the requested service from `$SSH_ORIGINAL_COMMAND` (`deploy <service>` or `deploy all`)
+  and refuses anything that is not a known service name;
+- `git pull --ff-only` in `/opt/cartati/platform` (compose or init-script changes are deployed too);
+- `docker compose pull <service>` then `docker compose up -d <service>` (or the whole stack);
+- waits until every container is `healthy` (fails after 5 minutes and prints the logs of the unhealthy ones);
+- `docker image prune -f` to remove the old images.
+
+**Rollback:** set the tag of the broken service to the last good commit SHA in the server `.env`
+(e.g. `TAG_SWITCH=<sha>`; every image is also pushed as `:<sha>`), then run `deploy <service>` again.
+
+## Step 3: GitHub (continuous deployment)
+
+Organization secrets (`cartati-ensam` → Settings → Secrets and variables → Actions), visible to the 4 repositories:
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | the VPS IP |
+| `DEPLOY_USER` | `deploy` |
+| `DEPLOY_SSH_KEY` | content of `~/.ssh/cartati_ci_deploy` (the **private** key) |
+| `DEPLOY_KNOWN_HOSTS` | output of `ssh-keyscan -t ed25519 <VPS_IP>`: the CI refuses any other server |
+| `DEPLOY_DISPATCH_TOKEN` | fine-grained token, repository `cartati-platform` only, permission *Contents: read and write* (needed by `repository_dispatch`) |
+
+Workflows:
+
+- `cartati-platform/.github/workflows/deploy.yml`: on `workflow_dispatch` (input: service, default `all`) and
+  `repository_dispatch` type `deploy` (payload `{"service": "<name>"}`), one deployment at a time
+  (`concurrency: shared-environment`), runs `ssh deploy@$DEPLOY_HOST "deploy <service>"`.
+- each team `backend.yml` and the platform `platform-services.yml`: a last step on `main`, after the GHCR push of a
+  service, sends the `repository_dispatch` with the service name.
+
+The workflows stay owned by the DevOps lead (CODEOWNERS).
+
+## Step 4: first deployment and checks
+
+1. `deploy all` from the Actions tab (workflow_dispatch).
+2. On the server: `docker compose ps` (12 containers healthy) and `docker stats --no-stream` (memory).
+3. Scenarios against the server through an SSH tunnel
+   (`ssh -i ~/.ssh/cartati_vps -L 8080:127.0.0.1:8080 -L 8084:127.0.0.1:8084 -L 8089:127.0.0.1:8089 ubuntu@<VPS_IP>`,
+   then `./mvnw -B -Pscenarios -pl scenarios -am test` with `CLEARING_ACCESS_TOKEN` of the server).
+4. A small merge in a team repo: check that the CI deploys it by itself.
+
+## Step 5 (later): HTTPS for the frontends
+
+- Caddy on the server in front of the gateway: `https://<domain>` → `127.0.0.1:8080`, certificate from Let's Encrypt.
+  Without a domain, `159-173-84-247.sslip.io` resolves to the VPS and works.
+- `CORS_ALLOWED_ORIGINS` in the server `.env`: the local origins plus the two Vercel domains.
+- The frontends' `gatewayBaseUrl` points to the HTTPS address.
