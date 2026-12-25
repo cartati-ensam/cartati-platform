@@ -1,27 +1,73 @@
 name: deploy-shared-environment
 
-# Deploys the whole system to the shared environment with the image tags in deploy/.env.
-# Triggered manually or by another repo (repository_dispatch) after it pushes an image.
+# Deploys to the VPS (deploy/vps/README.md, step 3). It connects as user "deploy" with the CI key, whose only
+# allowed command on the server is /opt/cartati/deploy.sh: this workflow can only ask "deploy <service>|all".
+# Triggers:
+#   - another repo's CI, after it pushed an image on main (repository_dispatch "deploy", payload service + tag);
+#   - platform-services.yml, after it pushed the platform images;
+#   - a change of the compose files or the database init script on main (deploy all);
+#   - by hand: Actions > deploy-shared-environment > Run workflow.
 on:
   workflow_dispatch:
+    inputs:
+      service:
+        description: Service to deploy
+        type: choice
+        default: all
+        options: [all, discovery-service, gateway-service, user-service, acquirer-service,
+                  switch-service, fraud-service, issuer-service, card-service]
   repository_dispatch:
     types: [deploy]
+  push:
+    branches: [main]
+    paths: ["deploy/docker-compose.yml", "deploy/docker-compose.infra.yml", "deploy/postgres/**"]
 
+# One deployment at a time, none cancelled: two merges a few seconds apart are deployed one after the other.
 concurrency:
   group: shared-environment
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: shared
     steps:
-      - uses: actions/checkout@v4
+      - name: Which service
+        env:
+          # Through env, never ${{ }} inside the script: the payload comes from another repo.
+          FROM_INPUT: ${{ inputs.service }}
+          FROM_DISPATCH: ${{ github.event.client_payload.service }}
+          TAG: ${{ github.event.client_payload.tag }}
+          SENDER: ${{ github.event.client_payload.repository || github.repository }}
+        run: |
+          service="${FROM_INPUT:-${FROM_DISPATCH:-all}}"
+          if ! [[ "$service" =~ ^(all|discovery-service|gateway-service|user-service|acquirer-service|switch-service|fraud-service|issuer-service|card-service)$ ]]; then
+            echo "::error::unknown service: $service"
+            exit 1
+          fi
+          echo "SERVICE=$service" >> "$GITHUB_ENV"
+          echo "Deploying **$service** (event: ${{ github.event_name }}${TAG:+, image tag $TAG})" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy over SSH
         env:
-          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}       # org secret
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}            # org secrets
           SSH_HOST: ${{ secrets.DEPLOY_HOST }}
           SSH_USER: ${{ secrets.DEPLOY_USER }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
         run: |
-          echo "TODO (DevOps lead): copy deploy/ to the server, then"
-          echo "docker compose -f docker-compose.yml --env-file .env pull && docker compose up -d"
+          for v in SSH_KEY SSH_HOST SSH_USER KNOWN_HOSTS; do
+            [ -n "${!v}" ] || { echo "::error::org secret for $v is missing (see deploy/vps/README.md, step 3)"; exit 1; }
+          done
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts   # StrictHostKeyChecking: no other server is accepted
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 \
+            "$SSH_USER@$SSH_HOST" "deploy $SERVICE"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/id_ed25519
