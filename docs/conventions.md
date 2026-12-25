@@ -17,10 +17,23 @@ Changing one is a ticket for the project manager (DevOps lead), applied to all r
 
 ## Git
 
-- Branch: `feature/CFL-42-automatic-reversal`, `fix/CFL-57-double-debit`
+Two long-lived branches in every repo (since 2026-12-25):
+
+| Branch | Holds | Deployed |
+|---|---|---|
+| `develop` | the integration of finished tickets: every ticket branch is merged here | no: CI runs the tests on the PR, nothing goes to the server |
+| `main` | what runs on the shared environment | yes: each merge pushes the images and deploys on the VPS (`deploy/vps/README.md`) |
+
+- Start a ticket from an up-to-date `develop`: `git switch develop`, `git pull`, then
+  `git switch -c feature/CFL-42-automatic-reversal` (or `fix/CFL-57-double-debit`).
+- The ticket's PR targets **`develop`**, never `main`.
+- When a piece of work is finished and tested together on `develop`, the project manager opens a PR
+  **`develop` → `main`**, titled `Release: <what it brings>`. Merging it deploys.
+- An urgent fix of the server: branch from `main`, PR into `main`, then merge `main` back into `develop`.
 - Commit: `CFL-42 add automatic reversal`
-- PR title starts with the Jira key. `main` is protected: PR only, 1 approval, CI green, no force-push.
-- Squash merge.
+- PR title starts with the Jira key. `main` and `develop` are protected: PR only, 1 approval, CI green, no
+  force-push.
+- Ticket PRs into `develop`: squash merge. `develop` → `main`: merge commit (keeps `develop` and `main` in step).
 
 ## Code
 
