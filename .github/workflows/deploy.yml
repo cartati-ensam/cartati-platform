@@ -22,7 +22,14 @@ on:
     branches: [main]
     paths: ["deploy/docker-compose.yml", "deploy/docker-compose.infra.yml", "deploy/postgres/**"]
 
-# One deployment at a time, none cancelled: two merges a few seconds apart are deployed one after the other.
+# Title in the Actions list: which service asked for it, and from where.
+run-name: >-
+  deploy (asked for ${{ inputs.service || github.event.client_payload.service || 'all' }},
+  ${{ github.event_name }})
+
+# One deployment at a time. A running deployment is never cancelled, but GitHub keeps only ONE waiting run per
+# group: a newer request replaces an older waiting one (seen 2026-12-25: 5 services merged together, the
+# switch request was dropped). That is why automatic runs always deploy "all" (see below).
 concurrency:
   group: shared-environment
   cancel-in-progress: false
@@ -44,13 +51,16 @@ jobs:
           TAG: ${{ github.event.client_payload.tag }}
           SENDER: ${{ github.event.client_payload.repository || github.repository }}
         run: |
-          service="${FROM_INPUT:-${FROM_DISPATCH:-all}}"
-          if ! [[ "$service" =~ ^(all|discovery-service|gateway-service|user-service|acquirer-service|switch-service|fraud-service|issuer-service|card-service)$ ]]; then
-            echo "::error::unknown service: $service"
+          asked="${FROM_INPUT:-${FROM_DISPATCH:-all}}"
+          if ! [[ "$asked" =~ ^(all|discovery-service|gateway-service|user-service|acquirer-service|switch-service|fraud-service|issuer-service|card-service)$ ]]; then
+            echo "::error::unknown service: $asked"
             exit 1
           fi
+          # By hand: exactly the chosen service. Automatic: always "all", so a request replaced while it was waiting
+          # is still deployed by the run that replaced it. Images that did not change are not recreated.
+          if [ "${{ github.event_name }}" = workflow_dispatch ]; then service="$asked"; else service=all; fi
           echo "SERVICE=$service" >> "$GITHUB_ENV"
-          echo "Deploying **$service** (event: ${{ github.event_name }}${TAG:+, image tag $TAG})" >> "$GITHUB_STEP_SUMMARY"
+          echo "Asked for **$asked** by $SENDER (${{ github.event_name }}${TAG:+, image tag $TAG}): deploying **$service**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Deploy over SSH
         env:
