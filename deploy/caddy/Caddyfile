@@ -1,0 +1,30 @@
+# The only public entry of the shared environment (deploy/vps/README.md, step 5).
+# HTTPS with a Let's Encrypt certificate that Caddy gets and renews by itself, in front of the gateway.
+# Everything else (team services, fault mode, Eureka, PostgreSQL, RabbitMQ, Zipkin) stays on 127.0.0.1.
+# PUBLIC_HOST comes from the server .env (no domain yet: 159-173-84-247.sslip.io, which resolves to the VPS IP).
+
+{$PUBLIC_HOST} {
+	encode zstd gzip
+
+	# The API takes small JSON bodies only.
+	request_body {
+		max_size 1MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# Of the gateway's actuator, only the health check is public (not prometheus, not info).
+	@actuatorNotHealth {
+		path /actuator /actuator/*
+		not path /actuator/health /actuator/health/*
+	}
+	respond @actuatorNotHealth 404
+
+	reverse_proxy gateway-service:8080
+}

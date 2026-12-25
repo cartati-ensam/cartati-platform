@@ -76,6 +76,23 @@ services:
     depends_on:
       discovery-service: { condition: service_healthy }
 
+  # The only public entry, on the VPS only (deploy/vps/README.md, step 5): HTTPS in front of the gateway.
+  # Profile "public": started only where .env has COMPOSE_PROFILES=public, never on a dev machine.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [public]
+    ports: ["80:80", "443:443"]   # published on every address on purpose: the reverse proxy is the public entry
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}   # e.g. 159-173-84-247.sslip.io (no domain yet)
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data       # certificates: kept across restarts (Let's Encrypt limits new ones per week)
+      - caddy_config:/config
+    mem_limit: 128m
+    restart: unless-stopped
+    depends_on:
+      gateway-service: { condition: service_healthy }
+
   user-service:
     <<: *service
     image: ghcr.io/${GHCR_OWNER}/user-service:${TAG_USER:-latest}
@@ -170,3 +187,7 @@ services:
       FRAUD_SERVICE_URL: http://fraud-service:8089                  # token module, mobile wallet (CFL-133)
       ISSUER_SERVICE_URL: http://issuer-service:8087                # closing a prepaid card pays out its balance (CFL-123)
     depends_on: *needs-db-and-rabbit
+
+volumes:
+  caddy_data:
+  caddy_config:

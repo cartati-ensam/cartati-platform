@@ -115,6 +115,10 @@ CLEARING_ACCESS_TOKEN=$(hex 32)
 
 ISSUER_HOLD_EXPIRY=7d
 
+# Step 5: public HTTPS entry (Caddy). Without a domain, <ip-with-dashes>.sslip.io resolves to this server.
+COMPOSE_PROFILES=public
+PUBLIC_HOST=$(hostname -I | awk '{print $1}' | tr . -).sslip.io
+
 # Step 5 (frontends): uncomment and add the Vercel domains.
 #CORS_ALLOWED_ORIGINS=http://localhost:4200,https://localhost,capacitor://localhost,http://localhost
 
