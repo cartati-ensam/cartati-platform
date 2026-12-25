@@ -17,7 +17,7 @@ Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HT
 | 1 | Prepare the server: Docker, swap, `deploy` user, SSH keys, code, `.env`, firewall | DevOps lead | done 2026-12-24 |
 | 2 | Deploy script on the server | DevOps lead | done 2026-12-24 |
 | 3 | GitHub secrets and workflows (CD) | DevOps lead | done 2026-12-25 |
-| 4 | First deployment and checks | DevOps lead | first deploy done 2026-12-24 (by hand), scenarios to do |
+| 4 | First deployment and checks | DevOps lead | done 2026-12-25 (21/21 scenarios against the VPS) |
 | 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
 
 ## Server layout
@@ -145,6 +145,14 @@ The workflows stay owned by the DevOps lead (CODEOWNERS).
    (`ssh -i ~/.ssh/cartati_vps -L 8080:127.0.0.1:8080 -L 8084:127.0.0.1:8084 -L 8089:127.0.0.1:8089 ubuntu@<VPS_IP>`,
    then `./mvnw -B -Pscenarios -pl scenarios -am test` with `CLEARING_ACCESS_TOKEN` of the server).
 4. A small merge in a team repo: check that the CI deploys it by itself.
+
+Notes from the first run (2026-12-25):
+
+- Use local ports 18080/18084/18089 for the tunnel (`-L 18080:127.0.0.1:8080 ...`) and `SCENARIO_BASE_URL`,
+  `SCENARIO_SWITCH_URL`, `SCENARIO_FRAUD_URL` set to them, so the tunnel does not clash with a local stack.
+- The scenarios change the admin password on its first login: afterwards it is the `.env` value followed by `A1!`.
+- They leave test users and cards in the database (random phone numbers) and every fault-mode rule disabled.
+- A brand-new database needs the BIN routes: switch-service V9 (CFL-125) provisions the issuer and 497010/11/12.
 
 ## Step 5 (later): HTTPS for the frontends
 
