@@ -16,8 +16,8 @@ Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HT
 |---|---|---|---|
 | 1 | Prepare the server: Docker, swap, `deploy` user, SSH keys, code, `.env`, firewall | DevOps lead | done 2026-12-24 |
 | 2 | Deploy script on the server | DevOps lead | done 2026-12-24 |
-| 3 | GitHub secrets and workflows (CD) | DevOps lead | to do |
-| 4 | First deployment and checks | DevOps lead | to do |
+| 3 | GitHub secrets and workflows (CD) | DevOps lead | secrets done 2026-12-25, workflows in review |
+| 4 | First deployment and checks | DevOps lead | first deploy done 2026-12-24 (by hand), scenarios to do |
 | 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
 
 ## Server layout
@@ -118,11 +118,19 @@ Organization secrets (`cartati-ensam` → Settings → Secrets and variables →
 
 Workflows:
 
-- `cartati-platform/.github/workflows/deploy.yml`: on `workflow_dispatch` (input: service, default `all`) and
-  `repository_dispatch` type `deploy` (payload `{"service": "<name>"}`), one deployment at a time
-  (`concurrency: shared-environment`), runs `ssh deploy@$DEPLOY_HOST "deploy <service>"`.
-- each team `backend.yml` and the platform `platform-services.yml`: a last step on `main`, after the GHCR push of a
-  service, sends the `repository_dispatch` with the service name.
+- [`deploy.yml`](../../.github/workflows/deploy.yml) (cartati-platform): connects as `deploy` with `DEPLOY_SSH_KEY`,
+  accepts only the server in `DEPLOY_KNOWN_HOSTS`, and sends `deploy <service>`. One deployment at a time
+  (`concurrency: shared-environment`, none cancelled). Started by:
+  - `repository_dispatch` type `deploy`, payload `{"service", "tag", "repository"}`, sent by the other workflows;
+  - a change of `deploy/docker-compose*.yml` or `deploy/postgres/**` on main (`deploy all`);
+  - by hand: Actions → deploy-shared-environment → Run workflow (choose the service, default `all`).
+- each team's `backend.yml`: a last step on main, after the GHCR push of a service, sends the dispatch with the
+  service name (`DEPLOY_DISPATCH_TOKEN`).
+- `platform-services.yml`: a `deploy` job after the 3 platform images, which sends `all`. A dispatch made with the
+  `GITHUB_TOKEN` would start no workflow, so it also uses `DEPLOY_DISPATCH_TOKEN`.
+
+The result of every deployment is in cartati-platform → Actions → deploy-shared-environment.
+If `DEPLOY_DISPATCH_TOKEN` is missing, the image is still pushed and the step only prints a warning.
 
 The workflows stay owned by the DevOps lead (CODEOWNERS).
 
