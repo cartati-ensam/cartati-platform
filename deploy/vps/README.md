@@ -16,7 +16,7 @@ Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HT
 |---|---|---|---|
 | 1 | Prepare the server: Docker, swap, `deploy` user, SSH keys, code, `.env`, firewall | DevOps lead | done 2026-12-24 |
 | 2 | Deploy script on the server | DevOps lead | done 2026-12-24 |
-| 3 | GitHub secrets and workflows (CD) | DevOps lead | secrets done 2026-12-25, workflows in review |
+| 3 | GitHub secrets and workflows (CD) | DevOps lead | done 2026-12-25 |
 | 4 | First deployment and checks | DevOps lead | first deploy done 2026-12-24 (by hand), scenarios to do |
 | 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
 
@@ -124,6 +124,9 @@ Workflows:
   - `repository_dispatch` type `deploy`, payload `{"service", "tag", "repository"}`, sent by the other workflows;
   - a change of `deploy/docker-compose*.yml` or `deploy/postgres/**` on main (`deploy all`);
   - by hand: Actions → deploy-shared-environment → Run workflow (choose the service, default `all`).
+  Automatic runs always deploy `all`: GitHub keeps only one waiting run per concurrency group, so a request that
+  arrives while another one waits replaces it. Deploying everything means the replaced request is not lost
+  (images that did not change are not recreated). A run by hand deploys exactly the chosen service.
 - each team's `backend.yml`: a last step on main, after the GHCR push of a service, sends the dispatch with the
   service name (`DEPLOY_DISPATCH_TOKEN`).
 - `platform-services.yml`: a `deploy` job after the 3 platform images, which sends `all`. A dispatch made with the
