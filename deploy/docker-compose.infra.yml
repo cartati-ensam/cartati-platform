@@ -44,6 +44,12 @@ services:
     image: openzipkin/zipkin:3   # its image already has a HEALTHCHECK: nothing to add
     labels: { autoheal: "true" }   # restarted by autoheal if unhealthy
     ports: ["127.0.0.1:9411:9411"]
+    environment:
+      # Traces are kept in memory. With the defaults (500,000 spans, small heap) a stack that runs all day
+      # crashed with OutOfMemoryError on the VPS. Keep the last 50,000 spans (older ones are dropped) in 300 MB.
+      MEM_MAX_SPANS: "50000"
+      JAVA_OPTS: "-Xms300m -Xmx300m -XX:+ExitOnOutOfMemoryError"
+    mem_limit: 512m
     restart: unless-stopped
 
   prometheus:
