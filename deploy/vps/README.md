@@ -18,7 +18,7 @@ Frontends are not on the VPS (they go to Vercel, later). Step 5 only prepares HT
 | 2 | Deploy script on the server | DevOps lead | done 2026-12-24 |
 | 3 | GitHub secrets and workflows (CD) | DevOps lead | done 2026-12-25 |
 | 4 | First deployment and checks | DevOps lead | done 2026-12-25 (21/21 scenarios against the VPS) |
-| 5 | HTTPS for the frontends (Caddy) | DevOps lead | later |
+| 5 | HTTPS for the frontends (Caddy) | DevOps lead | in review |
 
 ## Server layout
 
@@ -154,9 +154,30 @@ Notes from the first run (2026-12-25):
 - They leave test users and cards in the database (random phone numbers) and every fault-mode rule disabled.
 - A brand-new database needs the BIN routes: switch-service V9 (CFL-125) provisions the issuer and 497010/11/12.
 
-## Step 5 (later): HTTPS for the frontends
+## Step 5: HTTPS for the frontends (Caddy)
 
-- Caddy on the server in front of the gateway: `https://<domain>` → `127.0.0.1:8080`, certificate from Let's Encrypt.
-  Without a domain, `159-173-84-247.sslip.io` resolves to the VPS and works.
-- `CORS_ALLOWED_ORIGINS` in the server `.env`: the local origins plus the two Vercel domains.
-- The frontends' `gatewayBaseUrl` points to the HTTPS address.
+Public address: **`https://159-173-84-247.sslip.io`** (no domain yet: sslip.io resolves `<ip-with-dashes>.sslip.io`
+to that IP, and Let's Encrypt accepts it).
+
+- [`deploy/caddy/Caddyfile`](../caddy/Caddyfile): HTTPS with a Let's Encrypt certificate that Caddy gets and renews
+  by itself, forwarded to `gateway-service:8080`. Of the actuator only `/actuator/health` is public. Request bodies
+  are capped at 1 MB, and security headers (HSTS, nosniff, no framing) are added.
+- Service `caddy` in `docker-compose.yml`, profile `public`: it only starts where the `.env` has
+  `COMPOSE_PROFILES=public` (the VPS), never on a dev machine. Certificates are kept in the `caddy_data` volume.
+- Server `.env`: `COMPOSE_PROFILES=public` and `PUBLIC_HOST=159-173-84-247.sslip.io` (added by the setup script
+  on a new server).
+
+Everything else stays on `127.0.0.1`: the team services' own ports, the switch fault mode, Eureka, PostgreSQL,
+RabbitMQ and Zipkin. Only what the gateway exposes is public, behind its JWT and role checks.
+
+**Frontends (Vercel)**, for whoever deploys them:
+
+1. Production environment of each frontend: `gatewayBaseUrl: 'https://159-173-84-247.sslip.io'`, `useMocks: false`.
+2. Once the two Vercel addresses are known, add them to the server `.env` (keep the 4 local origins, exact origins,
+   no final `/`):
+   `CORS_ALLOWED_ORIGINS=http://localhost:4200,https://localhost,capacitor://localhost,http://localhost,https://<merchant-web>.vercel.app,https://<cardholder-app>.vercel.app`
+   then recreate the gateway: `sudo -u deploy docker compose --env-file .env up -d gateway-service` in
+   `/opt/cartati/platform/deploy`.
+
+**With a domain later:** an `A` record to the VPS IP, then change `PUBLIC_HOST` in the server `.env`, run
+`deploy all`, and update the frontends' `gatewayBaseUrl` and the CORS list.
