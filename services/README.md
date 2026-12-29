@@ -64,8 +64,16 @@ de `userId`, `role` et `passwordChangeRequired`.
 `JwtAuthenticationFilter` s'applique à toutes les requêtes routées :
 
 1. Tout `X-User-Id` et tout `X-User-Roles` envoyés par le client sont supprimés.
-2. Seul `POST /api/auth/login` (chemin exact) passe sans token. Tout le reste exige `Authorization: Bearer <JWT>`,
-   sinon la réponse est **401** `UNAUTHENTICATED`. La cause (expiré, mauvaise signature…) n'est pas détaillée.
+2. Seul `POST /api/auth/login` (chemin exact) passe sans token, avec les deux appels de la page de paiement de la
+   boutique (CFL-166, `PublicPaymentAccess`) : `POST /api/acquirer/payments` et
+   `GET /api/acquirer/payments/{transactionId}`.
+   - Ces deux appels sont limités par IP : 20 paiements et 120 suivis de statut par minute, sinon **429**
+     `TOO_MANY_REQUESTS` (`cartati.public-payments.*`).
+   - Capture, annulation, remboursements et espace marchand exigent toujours un token.
+   - Envoyés avec un token, ces deux appels sont vérifiés comme les autres.
+
+   Tout le reste exige `Authorization: Bearer <JWT>`, sinon la réponse est **401** `UNAUTHENTICATED`. La cause
+   (expiré, mauvaise signature…) n'est pas détaillée.
 3. Le token est vérifié : signature **HS256 imposée par la Gateway** (un token `alg: none` ou HS512 est refusé),
    expiration et `iss = user-service`.
 4. `X-User-Id` est écrit à partir du claim `sub`. Les services derrière la Gateway lisent donc un identifiant

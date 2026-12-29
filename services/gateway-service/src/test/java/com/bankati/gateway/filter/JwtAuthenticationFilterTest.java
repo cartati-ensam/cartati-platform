@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -30,6 +33,7 @@ import org.springframework.web.server.ServerWebExchange;
 
 import com.bankati.gateway.security.JwtConfig;
 import com.bankati.gateway.security.JwtProperties;
+import com.bankati.gateway.security.PublicPaymentAccess;
 import com.bankati.gateway.security.RoleAccessRules;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
@@ -47,8 +51,12 @@ class JwtAuthenticationFilterTest {
     private static final String USER_ID = "3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c";
     private static final String FAKE_ADMIN_ID = "00000000-0000-0000-0000-00000000ad01";
 
+    /** Horloge réglable : fait passer la minute de la limite par IP (CFL-166) sans attendre. */
+    private final MutableClock clock = new MutableClock();
+
     private final JwtAuthenticationFilter filter = new JwtAuthenticationFilter(
-            new JwtConfig().jwtDecoder(new JwtProperties(SECRET, ISSUER)), new RoleAccessRules());
+            new JwtConfig().jwtDecoder(new JwtProperties(SECRET, ISSUER)), new RoleAccessRules(),
+            new PublicPaymentAccess(2, 3, clock));
 
     /** Mémorise la requête que la Gateway transmettrait au service : vide si elle l'a bloquée. */
     private final AtomicReference<ServerWebExchange> forwarded = new AtomicReference<>();
@@ -126,7 +134,7 @@ class JwtAuthenticationFilterTest {
         assertRefused(run(null, FAKE_ADMIN_ID));
     }
 
-    // ---- La connexion est le seul chemin public ----
+    // ---- La connexion est publique ----
 
     @Test
     void login_goes_through_without_token_and_without_the_fake_user_id() {
@@ -144,7 +152,9 @@ class JwtAuthenticationFilterTest {
             "POST, /api/auth/login/",           // barre finale
             "POST, /api/auth/change-password",  // exige un token
             "POST, /api/users",
-            "GET,  /api/auth/loginx"
+            "GET,  /api/auth/loginx",
+            "POST, /api/acquirer/payments/42/capture",  // CFL-166 : seuls payer et suivre le statut sont publics
+            "POST, /api/acquirer/payments/42/cancel"
     })
     void every_other_path_requires_a_token(String method, String path) {
         ServerWebExchange exchange = exchange(HttpMethod.valueOf(method), path, null, null);
@@ -152,6 +162,110 @@ class JwtAuthenticationFilterTest {
         filter.filter(exchange, chain).block();
 
         assertRefused(exchange);
+    }
+
+    // ---- CFL-166 : la page de paiement de la boutique marche sans connexion ----
+
+    @Test
+    void anonymous_payment_goes_through_without_any_identity() {
+        ServerWebExchange exchange = exchange(HttpMethod.POST, "/api/acquirer/payments", null, FAKE_ADMIN_ID);
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().containsKey("X-User-Id")).isFalse();
+        assertThat(forwarded.get().getRequest().getHeaders().containsKey("X-User-Roles")).isFalse();
+    }
+
+    @Test
+    void anonymous_status_check_goes_through() {
+        ServerWebExchange exchange = exchange(HttpMethod.GET,
+                "/api/acquirer/payments/0b7c2a9e-4f1d-4c8a-9e2b-7d3f5a6c1e88", null, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "GET,    /api/acquirer/payments",            // une liste n'est pas publique
+            "POST,   /api/acquirer/payments/",           // barre finale
+            "PUT,    /api/acquirer/payments/42",
+            "DELETE, /api/acquirer/payments/42",
+            "GET,    /api/acquirer/payments/42/refunds",
+            "POST,   /api/acquirer/refunds",
+            "GET,    /api/acquirer/payments/42%2Fcapture",
+            "POST,   /api/terminal/payments"
+    })
+    void the_rest_of_the_acquirer_still_requires_a_token(String method, String path) {
+        ServerWebExchange exchange = exchange(HttpMethod.valueOf(method), path, null, null);
+
+        filter.filter(exchange, chain).block();
+
+        assertRefused(exchange);
+    }
+
+    @Test
+    void a_logged_in_merchant_keeps_their_identity_on_the_payment() {
+        ServerWebExchange exchange = exchange(HttpMethod.POST, "/api/acquirer/payments",
+                "Bearer " + token(SECRET, ISSUER, Duration.ofMinutes(30), List.of("MERCHANT")), FAKE_ADMIN_ID);
+
+        filter.filter(exchange, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
+        assertThat(forwarded.get().getRequest().getHeaders().getFirst("X-User-Id")).isEqualTo(USER_ID);
+    }
+
+    @Test
+    void a_bad_token_on_the_payment_is_still_refused() {
+        ServerWebExchange exchange = exchange(HttpMethod.POST, "/api/acquirer/payments", "Bearer pas-un-jwt", null);
+
+        filter.filter(exchange, chain).block();
+
+        assertRefused(exchange);
+    }
+
+    @Test
+    void too_many_anonymous_payments_from_one_ip_get_a_429_then_pass_again_the_next_minute() {
+        assertThat(anonymousPayment("203.0.113.7").getResponse().getStatusCode()).isNull();
+        assertThat(anonymousPayment("203.0.113.7").getResponse().getStatusCode()).isNull();
+
+        ServerWebExchange third = anonymousPayment("203.0.113.7");
+        assertThat(third.getResponse().getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(third.getResponse().getHeaders().getFirst(HttpHeaders.RETRY_AFTER)).isEqualTo("60");
+        assertThat(((MockServerHttpResponse) third.getResponse()).getBodyAsString().block())
+                .contains("\"code\":\"TOO_MANY_REQUESTS\"");
+        assertThat(forwarded.get()).as("la requête ne doit jamais atteindre le service").isNull();
+
+        assertThat(anonymousPayment("198.51.100.9").getResponse().getStatusCode())
+                .as("une autre IP a son propre compteur").isNull();
+
+        clock.advance(Duration.ofSeconds(61));
+        assertThat(anonymousPayment("203.0.113.7").getResponse().getStatusCode()).isNull();
+    }
+
+    @Test
+    void an_invented_first_forwarded_ip_does_not_reset_the_counter() {
+        anonymousPayment("1.1.1.1, 203.0.113.7");
+        anonymousPayment("2.2.2.2, 203.0.113.7");
+
+        assertThat(anonymousPayment("3.3.3.3, 203.0.113.7").getResponse().getStatusCode())
+                .isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    void status_checks_have_their_own_limit() {
+        anonymousPayment("203.0.113.7");
+        anonymousPayment("203.0.113.7");
+
+        ServerWebExchange status = MockServerWebExchange.from(MockServerHttpRequest
+                .method(HttpMethod.GET, URI.create("/api/acquirer/payments/42"))
+                .header("X-Forwarded-For", "203.0.113.7").build());
+        forwarded.set(null);
+        filter.filter(status, chain).block();
+
+        assertThat(forwarded.get()).isNotNull();
     }
 
     // ---- CFL-61 : chemins réservés à un rôle ----
@@ -264,6 +378,40 @@ class JwtAuthenticationFilterTest {
     }
 
     // ---- Outils ----
+
+    /** POST /api/acquirer/payments sans token, venant de l'adresse donnée par Caddy dans X-Forwarded-For. */
+    private ServerWebExchange anonymousPayment(String forwardedFor) {
+        forwarded.set(null);
+        ServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest
+                .method(HttpMethod.POST, URI.create("/api/acquirer/payments"))
+                .header("X-Forwarded-For", forwardedFor).build());
+        filter.filter(exchange, chain).block();
+        return exchange;
+    }
+
+    /** Une horloge qu'on avance à la main. */
+    private static final class MutableClock extends Clock {
+        private Instant now = Instant.parse("2027-01-15T10:00:00Z");
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
 
     /** Valeurs de X-User-Roles reçues par le service, ou null si le header est absent. */
     private List<String> forwardedRoles(List<String> tokenRoles, String... fakeRoles) {

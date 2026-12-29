@@ -18,6 +18,7 @@ import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
 
+import com.bankati.gateway.security.PublicPaymentAccess;
 import com.bankati.gateway.security.RoleAccessRules;
 
 import reactor.core.publisher.Mono;
@@ -34,7 +35,10 @@ import reactor.core.publisher.Mono;
  * 4. X-User-Id est recalculé à partir du claim "sub" du token, et X-User-Roles à partir du claim "roles",
  *    séparés par des virgules (ex. "AGENT,ADMIN"). Seul user-service a pu signer ce token.
  *
- * Sans token, tout est refusé par défaut : seule la connexion est une exception, écrite en toutes lettres.
+ * Sans token, tout est refusé par défaut. Exceptions, écrites en toutes lettres :
+ * - la connexion ;
+ * - CFL-166 : les deux appels de la page de paiement de la boutique (PublicPaymentAccess), limités par IP
+ *   (429 au-delà). Envoyés AVEC un token, ils sont vérifiés comme les autres (le marchand garde son identité).
  */
 @Component
 public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
@@ -47,10 +51,13 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
 
     private final ReactiveJwtDecoder jwtDecoder;
     private final RoleAccessRules accessRules;
+    private final PublicPaymentAccess publicPayments;
 
-    public JwtAuthenticationFilter(ReactiveJwtDecoder jwtDecoder, RoleAccessRules accessRules) {
+    public JwtAuthenticationFilter(ReactiveJwtDecoder jwtDecoder, RoleAccessRules accessRules,
+                                   PublicPaymentAccess publicPayments) {
         this.jwtDecoder = jwtDecoder;
         this.accessRules = accessRules;
+        this.publicPayments = publicPayments;
     }
 
     @Override
@@ -62,6 +69,12 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
         }
 
         String authorization = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
+        if (authorization == null && publicPayments.isPublic(request.getMethod(), request.getPath().value())) {
+            if (!publicPayments.tryAcquire(request)) {
+                return tooManyRequests(exchange);
+            }
+            return chain.filter(forward(exchange, null, List.of()));
+        }
         if (authorization == null || !authorization.regionMatches(true, 0, BEARER_PREFIX, 0, BEARER_PREFIX.length())) {
             return unauthorized(exchange);
         }
@@ -84,7 +97,7 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
                 .onErrorResume(JwtException.class, e -> unauthorized(exchange));
     }
 
-    /** Seule la connexion est publique. Tout autre chemin, même proche, exige un token. */
+    /** La connexion est publique. Tout autre chemin, même proche, exige un token (sauf PublicPaymentAccess). */
     private static boolean isLogin(ServerHttpRequest request) {
         return HttpMethod.POST.equals(request.getMethod()) && LOGIN_PATH.equals(request.getPath().value());
     }
@@ -124,6 +137,14 @@ public class JwtAuthenticationFilter implements GlobalFilter, Ordered {
     /** Utilisateur bien connecté, mais son rôle ne donne pas accès à ce chemin. */
     private static Mono<Void> forbidden(ServerWebExchange exchange) {
         return problem(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN", "Opération non autorisée pour ce rôle");
+    }
+
+    /** CFL-166 : trop d'appels anonymes de paiement depuis cette IP pendant la minute. */
+    private Mono<Void> tooManyRequests(ServerWebExchange exchange) {
+        exchange.getResponse().getHeaders().set(HttpHeaders.RETRY_AFTER,
+                String.valueOf(publicPayments.retryAfterSeconds()));
+        return problem(exchange, HttpStatus.TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS",
+                "Trop de tentatives de paiement : réessayez dans une minute");
     }
 
     /** Format d'erreur commun (contracts/common/common.yaml). Les textes sont des constantes, sans donnée du client. */
