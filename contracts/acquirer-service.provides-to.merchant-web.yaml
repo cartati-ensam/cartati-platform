@@ -661,6 +661,16 @@ components:
                   createdAt: { type: string, format: date-time }
                   status: { type: string, enum: [REMBOURSEE, REFUSEE] }
                   amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
+            pendingRefund:
+              type: object
+              description: |
+                CFL-170. Present only while a refund has no certain answer from the bank (timeout or
+                BANQUE_INDISPONIBLE). Send it again with the same refundId and amountMinor. Another
+                refundId is refused meanwhile (409 REFUND_PENDING).
+              required: [refundId, amountMinor]
+              properties:
+                refundId: { $ref: './common/common.yaml#/components/schemas/RefundId' }
+                amountMinor: { $ref: './common/common.yaml#/components/schemas/AmountMinor' }
 
     DailyStatement:
       type: object
