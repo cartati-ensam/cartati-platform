@@ -1,0 +1,60 @@
+# =============================================================================
+#  CONTRACT: acquirer-service PROVIDES TO cardholder-app
+#  Team A: acquirer-service, module merchant (P2 Mohamed)
+#  ◀──calls── cardholder-app (Angular + Ionic, P6 Soufiane), through the gateway, any logged-in user
+#
+#  WHY: the bank only receives the merchantId of a payment. The app asks the acquirer for the shop
+#  name, to show it in the history and next to the OTP code instead of a technical id.
+#  The path is not under /api/merchants/**, which the gateway keeps for MERCHANT and ADMIN.
+#  Only the name leaves acquirer-service: never the legalId nor the owner.
+#
+#  STATUS: 0.1.0, to approve by P2 Mohamed (provider) and P6 Soufiane (consumer).
+# =============================================================================
+openapi: 3.0.3
+info:
+  title: CARTATI — acquirer-service provides to cardholder-app
+  version: 0.1.0
+  description: |
+    Provider: acquirer-service, module merchant (Team A, P2).
+    Consumer: cardholder-app (Team C, P6), through the gateway (route /api/acquirer/**).
+
+servers:
+  - url: http://localhost:8080   # through the gateway
+
+tags:
+  - name: Merchants
+
+paths:
+  /api/acquirer/merchants/{merchantId}/name:
+    get:
+      tags: [Merchants]
+      operationId: getMerchantName
+      summary: Name of a shop, from the merchantId of a payment
+      description: |
+        If the call fails, the app shows "Commerçant": the history and the OTP code never wait for it.
+      x-sprint: 3
+      parameters:
+        - name: merchantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The name
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MerchantNameResponse' }
+        '404':
+          description: Unknown merchant (code NOT_FOUND)
+          content:
+            application/problem+json:
+              schema: { $ref: './common/common.yaml#/components/schemas/Problem' }
+
+components:
+  schemas:
+    MerchantNameResponse:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, format: uuid, example: 3fa85f64-5717-4562-b3fc-2c963f66afa6 }
+        name: { type: string, example: Boutique CARTATI }
